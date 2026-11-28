@@ -51,6 +51,7 @@ services:
       - ${DBSPHERE_OBSERVABILITY_DIR}/grafana/admin-password:/etc/grafana/dbsphere-admin-password:ro
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:3000/grafana/api/health']
+      start_period: 240s
       interval: 7s
       timeout: 5s
       retries: 18

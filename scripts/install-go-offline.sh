@@ -141,6 +141,7 @@ if grep -q '^DBSPHERE_BACKUP_INFO_HOST_PATH=' "$env_file"; then
   compose_args+=(-f "$bundle_dir/deploy/compose/compose.backup.yaml")
 fi
 compose_args+=(-f "$bundle_dir/deploy/compose/compose.go.offline.yaml")
+startup_timeout=180
 ha_mode="${DBSPHERE_GO_HA:-$(sed -n 's/^DBSPHERE_GO_HA=//p' "$env_file" | tail -n 1)}"
 restart_apps=(app)
 case "$ha_mode" in
@@ -288,6 +289,9 @@ if [[ -n "${DBSPHERE_OFFLINE_PROM_IMAGE:-}" ]]; then
       exit 1
     fi
     compose_args=("${observability_args[@]}")
+    if [[ -n "${DBSPHERE_OFFLINE_GRAFANA_IMAGE:-}" ]]; then
+      startup_timeout=420
+    fi
   fi
 fi
 docker compose --env-file "$env_file" "${compose_args[@]}" config -q
@@ -301,7 +305,7 @@ if [[ "$rotate_admin" == true ]]; then
     up -d --no-build --pull never --no-deps --force-recreate "${restart_apps[@]}"
 fi
 docker compose --env-file "$env_file" "${compose_args[@]}" \
-  up -d --no-build --pull never --wait --wait-timeout 180
+  up -d --no-build --pull never --wait --wait-timeout "$startup_timeout"
 if [[ -f "$bundle_dir/deploy/k8s/dbsphere-container-agent.yaml" ]]; then
   install -d -m 0755 -- "$config_dir/kubernetes"
   install -m 0644 -- "$bundle_dir/deploy/k8s/dbsphere-container-agent.yaml" "$config_dir/kubernetes/"

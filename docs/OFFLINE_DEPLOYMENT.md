@@ -65,6 +65,8 @@ bash "$bundle"
 
 增强模式使用相同的配置目录和 PG18 数据卷。Prometheus 和 Grafana 在 Compose 私有网络中监听。平台管理员登录 DbSphere 后，从实时观测、基础设施专题或事件详情进入站内 Grafana，可直接查看只读面板。返回时保留当前调查上下文。
 
+增强包首次启动时，Grafana 会初始化数据库并执行迁移。Grafana 的健康检查为初始化预留 4 分钟，安装程序最多等待 7 分钟并以实际健康响应为准。
+
 Prometheus 数据默认保留 7 天并限制为 2 GB，可通过 `DBSPHERE_PROMETHEUS_RETENTION_SIZE` 调整。明确登记 Linux Exporter 地址和端口的资产会自动生成抓取目标。PG18 继续保存 DbSphere 的长期监控与事件证据。
 
 需要停用附加组件时，使用当前增强包运行 `bash "$bundle" --disable-observability`，之后可运行对应版本标准包，沿用现有配置和数据卷。
