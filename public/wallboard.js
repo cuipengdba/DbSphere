@@ -21,11 +21,11 @@
     ['PgBouncer 排队', '关联连接池 · 客户端', [['poolWaiting', '排队']]],
     ['容器文件缓存', '数据库容器 · MiB', [['activeFile', 'Active file'], ['inactiveFile', 'Inactive file']]]
   ];
-  const engineLabels = {postgres:'PostgreSQL', mysql:'MySQL', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'};
+  const engineLabels = {postgres:'PostgreSQL', mysql:'MySQL', mariadb:'MariaDB', greatsql:'GreatSQL', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'};
   const nativeCharts = {
     mysql: [
-      ['客户端连接', 'MySQL 连接状态 · 个', [['mysqlClients','连接'],['mysqlRunning','活动']]],
-      ['InnoDB 锁等待', 'performance_schema · 组', [['mysqlWaits','阻塞']]],
+      ['客户端连接', '连接状态 · 个', [['mysqlClients','连接'],['mysqlRunning','活动']]],
+      ['InnoDB 锁等待', '已观测锁等待 · 组', [['mysqlWaits','阻塞']]],
       ['复制通道', '可见入站复制通道 · 个', [['mysqlChannels','通道']]],
       ['客户端语句速率', 'Questions · 每秒', [['mysqlQueries','语句']]],
       ['缓冲池命中与脏页', 'InnoDB · %', [['mysqlBufferHit','命中率'],['mysqlDirtyPercent','脏页占比']]],
@@ -133,8 +133,8 @@
     let charts = [], chartProfile = '';
     function configureCharts(asset) {
       const engine = asset?.engine || selection.engine || 'postgres';
-      const profile = engine === 'redis' && ['cluster','sentinel'].includes(asset?.engineMetrics?.mode) ?
-        'redis-' + asset.engineMetrics.mode : engine;
+      const profile = ['mariadb', 'greatsql'].includes(engine) ? 'mysql' :
+        engine === 'redis' && ['cluster','sentinel'].includes(asset?.engineMetrics?.mode) ? 'redis-' + asset.engineMetrics.mode : engine;
       if (profile === chartProfile) return;
       chartProfile = profile;
       if (chartDialog.open) chartDialog.close();
@@ -547,7 +547,7 @@
           button.dataset.state = asset.unavailable ? 'error' : asset.freshness;
           button.setAttribute('aria-pressed', String(asset.id === selection.asset));
           const name = node('strong', '', asset.name);
-          const role = roles[asset.role] || ({mysql:'MySQL', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'}[asset.engine] || '数据库');
+          const role = roles[asset.role] || ({mysql:'MySQL', mariadb:'MariaDB', greatsql:'GreatSQL', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'}[asset.engine] || '数据库');
           const availability = asset.unavailable ? '故障' : statuses[asset.freshness] || '缺采';
           const connection = finite(asset.connections) && asset.maxConnections > 0
             ? '连接 ' + asset.connections + '/' + asset.maxConnections : '连接缺采';

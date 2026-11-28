@@ -11,6 +11,8 @@ const serviceReportSQL = `WITH targets AS MATERIALIZED (
 ), readings AS MATERIALIZED (
 	SELECT t.id AS asset_id,s.id,s.collected_at,s.status,
 		CASE t.runtime WHEN 'mysql' THEN s.metrics_json#>>'{collector,mysqlStatus}'
+		WHEN 'mariadb' THEN s.metrics_json#>>'{collector,mariadbStatus}'
+		WHEN 'greatsql' THEN s.metrics_json#>>'{collector,greatsqlStatus}'
 		WHEN 'redis' THEN s.metrics_json#>>'{collector,redisStatus}'
 		WHEN 'etcd' THEN s.metrics_json#>>'{collector,etcdStatus}'
 		WHEN 'dm8' THEN s.metrics_json#>>'{collector,dm8Status}'

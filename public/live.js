@@ -10,9 +10,9 @@
     { key: 'ioPressure', title: '存储 I/O 压力', unit: '%', source: '容器 I/O PSI · 选区内分桶均值' }
   ];
   const mysqlMetrics = [
-    {key:'mysqlClients',title:'客户端连接',unit:'',source:'MySQL · 桶内均值'},
+    {key:'mysqlClients',title:'客户端连接',unit:'',source:'Threads_connected · 桶内均值'},
     {key:'mysqlRunning',title:'运行线程',unit:'',source:'Threads_running · 桶内均值'},
-    {key:'mysqlWaits',title:'InnoDB 锁等待',unit:'',source:'Performance Schema · 桶内峰值'},
+    {key:'mysqlWaits',title:'InnoDB 锁等待',unit:'',source:'已观测锁等待 · 桶内峰值'},
     {key:'mysqlQueries',title:'客户端语句速率',unit:' /s',source:'Questions 相邻采样差 · 桶内均值'},
     {key:'mysqlBufferHitPercent',title:'缓冲池命中率',unit:'%',ceiling:100,source:'缓冲池相邻采样读请求 · 桶内均值'},
     {key:'mysqlDirtyPercent',title:'缓冲池脏页占比',unit:'%',ceiling:100,source:'InnoDB 脏页 / 总页数'},
@@ -57,7 +57,7 @@
     {key:'etcdCommit', title:'后端提交',unit:' ms',source:'采样间平均耗时 · 桶内峰值'},
     {key:'etcdAPI', title:'API Server → etcd',unit:' ms',source:'API Server 记录的 etcd 请求耗时 · 桶内峰值'}
   ];
-  const engineNames = {postgres:'PostgreSQL', mysql:'MySQL', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'};
+  const engineNames = {postgres:'PostgreSQL', mysql:'MySQL', mariadb:'MariaDB', greatsql:'GreatSQL', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'};
   const minute = 60000;
   const validId = value => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value || '');
   const freshnessLabels = { ok: '采样正常', error: '采集失败', pending: '待采样', stale: '采样陈旧' };
@@ -657,7 +657,7 @@
       parent.replaceChildren();
       label.textContent = '';
       if (!asset || !asset.sampleId || asset.engine !== 'postgres') {
-        if (['mysql', 'redis', 'etcd'].includes(asset?.engine)) {
+        if (['mysql', 'mariadb', 'greatsql', 'redis', 'etcd'].includes(asset?.engine)) {
           const end = selection.end || Date.now();
           const start = Math.max(selection.start || end - selection.minutes * minute, end - 24 * 60 * minute);
           const point = points[focused] || points.findLast(row => row.latestSampleId);
@@ -716,7 +716,7 @@
       to = selection.end || now;
       from = (selection.end && selection.start) || to - selectedTimescale * minute;
       const list = get('metrics');
-      const specialized = {etcd:etcdMetrics,redis:redisMetrics,kingbase:kingbaseMetrics,opengauss:openGaussMetrics,dm8:dm8Metrics,mysql:mysqlMetrics};
+      const specialized = {etcd:etcdMetrics,redis:redisMetrics,kingbase:kingbaseMetrics,opengauss:openGaussMetrics,dm8:dm8Metrics,mysql:mysqlMetrics,mariadb:mysqlMetrics,greatsql:mysqlMetrics};
       const enabled = asset?.engine === 'redis' && asset.engineMetrics?.mode === 'sentinel' ?
         redisMetrics.filter(metric => metric.key === 'redisLatency') : specialized[asset?.engine] || metrics;
       if (!enabled.includes(selectedMetric)) selectedMetric = enabled[0];

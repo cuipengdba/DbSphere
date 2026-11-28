@@ -53,6 +53,15 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 
 已验证 Linux etcd 3.5.36 单节点和 etcd 3.6.17 三成员的原生指标。使用双向 TLS 查看成员及 Raft 状态，Kubernetes v1.35.8 API Server 以仅包含指标读取权限的账号采集同窗统计。 [etcd 接入与指标](ETCD.md)
 
+## MariaDB 11.4 和 GreatSQL 8.0
+
+| 兼容项 | 首次交付 | 采集范围 | 实库验收范围 |
+| --- | --- | --- | --- |
+| MariaDB Community Server 11.4 LTS | v4.10.0 | 只读采集实例标识、连接、InnoDB、SQL 指纹、复制线程状态及延迟。 | MariaDB 11.4.14 Linux x86_64，主库与异步副本。覆盖首采、权限收回和原资产复检、应用线程暂停和追平。 |
+| GreatSQL 8.0 社区版 | v4.10.0 | 只读采集实例标识、连接、InnoDB、SQL 指纹和 MGR 成员状态。 | GreatSQL 8.0.32-27 Linux x86_64，三节点单主 MGR。覆盖主从角色识别、成员退出和重新入组。 |
+
+[接入权限与指标口径](MYSQL_FAMILY.md)
+
 ## MySQL 8.4 LTS
 
 读取 InnoDB 缓冲池、等待和事务、SQL 指纹和原生复制通道及工作线程，支持文件慢日志。Linux x86_64 验收使用 MySQL Community Server 8.4.13，普通实例和两节点异步复制均保留原始与恢复证据。 [接入与权限](MYSQL_PREVIEW.md)

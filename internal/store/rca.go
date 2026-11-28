@@ -262,12 +262,22 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 					[]string{"对照切换前后节点身份、角色及恢复采样"}, "同一个节点在相邻两个有效样本中报告了不同角色。", nil, item.ObservedAt, nil)
 			case "replication":
 				title := label + " 已观测到复制异常或回放积压"
+				if engine == "mariadb" {
+					addCandidate(item.Kind, "MariaDB 副本报告复制线程异常或额外延迟", "high", supports,
+						[]string{"核对复制通道的接收和应用状态、配置延迟及最新恢复样本"},
+						"复制线程状态和延迟来自副本原生读数。该读数不能定位网络、资源或事务根因。", object(payload), item.ObservedAt, nil)
+					break
+				}
 				if engine == "mysql" {
 					title = "MySQL 接收线程、应用线程或复制工作线程报告异常"
 				}
 				addCandidate(item.Kind, title, "high", supports,
 					[]string{"对照发送、落盘和回放位置，再核对同窗主机磁盘 I/O 和存储事件"},
 					"数据库原生视图提供复制状态或日志位点，根因还需核对同窗证据。", nil, item.ObservedAt, nil)
+			case "group":
+				addCandidate(item.Kind, "GreatSQL 当前视图报告组成员异常或缺席", "high", supports,
+					[]string{"从其他成员核对组视图，并检查相关成员重新入组后的状态"},
+					"证据来自当前实例的组视图，不能独立确定其他成员离线的原因。", nil, item.ObservedAt, nil)
 			case "archive":
 				addCandidate(item.Kind, label+" 已报告归档异常", "high", supports,
 					[]string{"核对归档状态、容量和归档错误日志"}, "数据库原生归档状态或错误时间给出异常证据。", nil, item.ObservedAt, nil)

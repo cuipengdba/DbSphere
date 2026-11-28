@@ -36,7 +36,7 @@ func (s *Postgres) DueAssetIDs(ctx context.Context, interval time.Duration, limi
 		return nil, fmt.Errorf("invalid Go collection schedule")
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id::text FROM assets
-		WHERE runtime IN ('linux','k8s','managed','mysql','dm8','kingbase','opengauss','redis','etcd')
+		WHERE runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','dm8','kingbase','opengauss','redis','etcd')
 		AND remote_site=''
 		AND (last_sample_at IS NULL OR last_sample_at <= now() - make_interval(secs=>$1))
 		ORDER BY last_sample_at NULLS FIRST,id LIMIT $2`, int(interval.Seconds()), limit)
@@ -196,11 +196,11 @@ func (s *Postgres) checkAsset(ctx context.Context, id string, key []byte, lease 
 		}
 		return CheckResult{}, fmt.Errorf("decrypt monitoring credential: %w", err)
 	}
-	if runtime == assets.RuntimeMySQL || runtime == assets.RuntimeDM8 || runtime == assets.RuntimeKingbase {
+	if assets.IsMySQLFamily(runtime) || runtime == assets.RuntimeDM8 || runtime == assets.RuntimeKingbase {
 		infra := nativeInfraTarget{host: linuxHost, exporterPort: exporterPort, kube: collector.KubernetesTarget{
 			Cluster: dereference(k8sCluster), Namespace: dereference(k8sNamespace), Pod: dereference(k8sPod), Workload: dereference(k8sWorkload),
 		}}
-		if runtime == assets.RuntimeMySQL {
+		if assets.IsMySQLFamily(runtime) {
 			return s.checkMySQL(ctx, id, target, password, lease, interval, infra, routeSettings)
 		}
 		if runtime == assets.RuntimeDM8 {
@@ -472,10 +472,10 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 		layer["gapSince"] = *lastSample
 		layer["gapSeconds"] = int64(now.Sub(*lastSample).Seconds())
 	}
-	isMySQL := runtime == assets.RuntimeMySQL
+	isMySQL := assets.IsMySQLFamily(runtime)
 	label, source := "PostgreSQL", "go_postgres_collector"
 	if isMySQL {
-		label, source = "MySQL", "go_mysql_collector"
+		label, source = mysqlFamilyLabel(runtime), "go_"+runtime+"_collector"
 	} else if runtime == assets.RuntimeDM8 {
 		label, source = "达梦 DM8", "go_dm8_collector"
 	} else if runtime == assets.RuntimeKingbase {
@@ -531,7 +531,7 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 	}
 	var redisBefore collector.RedisMetrics
 	var redisWindow *redisIntervalMetrics
-	if current, ok := metrics["mysql"].(collector.MySQLMetrics); ok && runtime == assets.RuntimeMySQL {
+	if current, ok := metrics["mysql"].(collector.MySQLMetrics); ok && isMySQL {
 		if window := readMySQLInterval(current, previousJSON, now.Sub(previousAt), interval); window != nil {
 			metrics["mysqlInterval"] = window
 		}
@@ -702,15 +702,26 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 		}
 	}
 	if isMySQL {
-		if err := recordMySQLRouteEvent(ctx, tx, id, sampleID, metrics, now); err != nil {
-			return CheckResult{}, fmt.Errorf("record MySQL writer entry event: %w", err)
+		if runtime == assets.RuntimeMySQL {
+			if err := recordMySQLRouteEvent(ctx, tx, id, sampleID, metrics, now); err != nil {
+				return CheckResult{}, fmt.Errorf("record MySQL writer entry event: %w", err)
+			}
 		}
 		if status == "ok" {
 			if err := recordMySQLLockEvent(ctx, tx, id, sampleID, metrics, now); err != nil {
 				return CheckResult{}, fmt.Errorf("record MySQL lock event: %w", err)
 			}
-			if err := recordMySQLReplicationEvent(ctx, tx, id, sampleID, metrics, now); err != nil {
-				return CheckResult{}, fmt.Errorf("record MySQL replication event: %w", err)
+			var eventErr error
+			switch runtime {
+			case assets.RuntimeMySQL:
+				eventErr = recordMySQLReplicationEvent(ctx, tx, id, sampleID, metrics, now)
+			case assets.RuntimeMariaDB:
+				eventErr = recordMariaDBReplicationEvent(ctx, tx, id, sampleID, metrics, now)
+			case assets.RuntimeGreatSQL:
+				eventErr = recordGreatSQLGroupEvent(ctx, tx, id, sampleID, metrics, previousJSON, now)
+			}
+			if eventErr != nil {
+				return CheckResult{}, fmt.Errorf("record %s replication event: %w", label, eventErr)
 			}
 		}
 	} else if runtime == assets.RuntimeDM8 {

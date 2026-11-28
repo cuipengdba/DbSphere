@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +20,19 @@ import (
 
 const mysqlLockGroup = "mysql_lock_wait"
 const mysqlReplicaGroup = "mysql_ha_replication"
+const mariaDBReplicaGroup = "mariadb_ha_replication"
+const greatSQLGroup = "greatsql_ha_group"
+
+func mysqlFamilyLabel(runtime string) string {
+	switch runtime {
+	case assets.RuntimeMariaDB:
+		return "MariaDB"
+	case assets.RuntimeGreatSQL:
+		return "GreatSQL"
+	default:
+		return "MySQL"
+	}
+}
 
 type mysqlInterval struct {
 	QuestionsPerSecond *float64 `json:"questionsPerSecond,omitempty"`
@@ -79,10 +94,13 @@ func (s *Postgres) checkMySQL(ctx context.Context, id string, target collector.T
 	metrics := snapshot.Metrics
 	if err != nil {
 		group, reason = mysqlCollectionError(err)
-		metrics["collector"] = map[string]any{"mysqlStatus": group}
+		if target.Runtime != assets.RuntimeMySQL {
+			reason = strings.Replace(reason, "MySQL", mysqlFamilyLabel(target.Runtime), 1)
+		}
+		metrics["collector"] = map[string]any{target.Runtime + "Status": group}
 	} else {
 		metrics["adapter"] = snapshot.Report
-		metrics["collector"] = map[string]any{"mysqlStatus": "ok"}
+		metrics["collector"] = map[string]any{target.Runtime + "Status": "ok"}
 	}
 	if route.Kind == "mysql_entry" {
 		status := entry.Status
@@ -140,6 +158,90 @@ func recordMySQLReplicationEvent(ctx context.Context, tx pgx.Tx, assetID, sample
 		map[string]any{"channels": details.Replication, "serverUuid": details.ServerUUID})
 }
 
+func recordMariaDBReplicationEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID string, metrics map[string]any, now time.Time) error {
+	details, ok := metrics["mysql"].(collector.MySQLMetrics)
+	source := observedMySQLSignal(metrics, "replication")
+	if !ok || source == "" || len(details.Replication) == 0 {
+		return nil
+	}
+	abnormal := make([]collector.MySQLReplicationChannel, 0)
+	allHealthy := !details.ReplicationTruncated
+	var maxLag *int64
+	for _, channel := range details.Replication {
+		stopped := channel.Receiver == "OFF" || channel.Receiver == "CONNECTING" || channel.Applier == "OFF"
+		knownLag := channel.LagSeconds != nil && channel.ConfiguredDelay != nil
+		lagging := knownLag && *channel.LagSeconds-*channel.ConfiguredDelay >= 10
+		if stopped || lagging {
+			abnormal = append(abnormal, channel)
+			if channel.LagSeconds != nil && (maxLag == nil || *channel.LagSeconds > *maxLag) {
+				maxLag = channel.LagSeconds
+			}
+		}
+		allHealthy = allHealthy && channel.Receiver == "ON" && channel.Applier == "ON" && knownLag && *channel.LagSeconds <= *channel.ConfiguredDelay
+	}
+	if len(abnormal) == 0 && !allHealthy {
+		return nil
+	}
+	return recordEngineObservationEvent(ctx, tx, assetID, sampleID, now, mariaDBReplicaGroup, "MariaDB 复制中断或落后", source,
+		len(abnormal) > 0, map[string]any{"channels": abnormal, "affectedChannels": len(abnormal), "replicaLagSeconds": maxLag},
+		map[string]any{"channels": details.Replication, "affectedChannels": 0})
+}
+
+func observedMySQLSignal(metrics map[string]any, key string) string {
+	report, _ := metrics["adapter"].(collectoradapter.Report)
+	for _, source := range report.Signals {
+		if source.Key == key && source.Status == "ok" {
+			return source.Source
+		}
+	}
+	return ""
+}
+
+func recordGreatSQLGroupEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID string, metrics map[string]any, previousJSON []byte, now time.Time) error {
+	details, ok := metrics["mysql"].(collector.MySQLMetrics)
+	source := observedMySQLSignal(metrics, "groupReplication")
+	if !ok || source == "" || len(details.GroupMembers) == 0 {
+		return nil
+	}
+	var previous struct {
+		Snapshot collector.MySQLMetrics `json:"mysql"`
+	}
+	_ = json.Unmarshal(previousJSON, &previous)
+	current := make(map[string]collector.GreatSQLGroupMember, len(details.GroupMembers))
+	expected := make(map[string]bool)
+	for _, member := range previous.Snapshot.GroupMembers {
+		if member.State == "ONLINE" && !previous.Snapshot.GroupTruncated && previous.Snapshot.ServerUUID == details.ServerUUID {
+			expected[member.ID] = true
+		}
+	}
+	var pending []string
+	err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT jsonb_array_elements_text(f.payload_json->'membersToVerify'))
+		FROM open_event_groups g JOIN evidence f ON f.event_id=g.event_id AND f.kind=$2
+		WHERE g.asset_id=$1 AND g.event_group=$2 ORDER BY f.observed_at LIMIT 1`, assetID, greatSQLGroup).Scan(&pending)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	for _, id := range pending {
+		expected[id] = true
+	}
+	for _, member := range details.GroupMembers {
+		current[member.ID] = member
+		if member.State == "OFFLINE" || member.State == "UNREACHABLE" || member.State == "ERROR" {
+			expected[member.ID] = true
+		}
+	}
+	var degraded []string
+	for id := range expected {
+		if current[id].State != "ONLINE" {
+			degraded = append(degraded, id)
+		}
+	}
+	sort.Strings(degraded)
+	return recordEngineObservationEvent(ctx, tx, assetID, sampleID, now, greatSQLGroup, "GreatSQL 组复制成员异常", source,
+		len(degraded) > 0, map[string]any{"membersToVerify": degraded, "members": details.GroupMembers, "affectedGroupMembers": len(degraded)},
+		map[string]any{"members": details.GroupMembers, "affectedGroupMembers": 0})
+}
+
 func recordMySQLRouteEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID string, metrics map[string]any, now time.Time) error {
 	route := object(metrics["routing"])
 	status := stringValue(route["status"])
@@ -165,7 +267,7 @@ func mysqlCollectionError(err error) (string, string) {
 	var certificate *tls.CertificateVerificationError
 	var remote *mysql.MySQLError
 	switch {
-	case errors.Is(err, collector.ErrMySQLVersion), errors.Is(err, collector.ErrMySQLReadOnly):
+	case errors.Is(err, collector.ErrMySQLVersion), errors.Is(err, collector.ErrMariaDBVersion), errors.Is(err, collector.ErrGreatSQLVersion), errors.Is(err, collector.ErrMySQLReadOnly):
 		return "telemetry", err.Error()
 	case errors.As(err, &certificate):
 		return "telemetry", "MySQL TLS certificate or hostname verification failed"
@@ -199,7 +301,7 @@ func recordMySQLLockEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID stri
 		return nil
 	}
 	return recordEngineLockEvent(ctx, tx, assetID, sampleID, now, engineLockEvidence{
-		group: mysqlLockGroup, title: "MySQL InnoDB 锁等待", source: lockSignal.Source,
+		group: mysqlLockGroup, title: mysqlFamilyLabel(report.Engine) + " InnoDB 锁等待", source: lockSignal.Source,
 		waits: details.LockWaits, count: len(details.LockWaits), truncated: details.LocksTruncated,
 	})
 }

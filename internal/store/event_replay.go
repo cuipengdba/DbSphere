@@ -159,6 +159,10 @@ func incidentReplay(event *eventRecord, samples map[string]sampleObservation, ca
 		}
 		if engine != "" {
 			point.Layer = "replication"
+		} else if point.Source == "go_mariadb_collector" {
+			point.Layer = "mariadb"
+		} else if point.Source == "go_greatsql_collector" {
+			point.Layer = "greatsql"
 		} else if item.Kind == mysqlLockGroup || point.Source == "go_mysql_collector" ||
 			(event.Kind == mysqlLockGroup && item.Kind == "collection_recovered") {
 			point.Layer = "mysql"

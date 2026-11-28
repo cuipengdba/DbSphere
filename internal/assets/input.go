@@ -19,6 +19,8 @@ var poolerHostPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 // RuntimeMySQL reserves a separate collection route for this preview. Older
 // DbSphere versions skip these assets when they run against the same store.
 const RuntimeMySQL = "mysql"
+const RuntimeMariaDB = "mariadb"
+const RuntimeGreatSQL = "greatsql"
 const RuntimeDM8 = "dm8"
 const RuntimeKingbase = "kingbase"
 const RuntimeOpenGauss = "opengauss"
@@ -29,8 +31,12 @@ func IsPostgreSQLRuntime(runtime string) bool {
 	return runtime == "linux" || runtime == "k8s" || runtime == "managed"
 }
 
+func IsMySQLFamily(runtime string) bool {
+	return runtime == RuntimeMySQL || runtime == RuntimeMariaDB || runtime == RuntimeGreatSQL
+}
+
 func IsSupportedRuntime(runtime string) bool {
-	return IsPostgreSQLRuntime(runtime) || runtime == RuntimeMySQL || runtime == RuntimeDM8 ||
+	return IsPostgreSQLRuntime(runtime) || IsMySQLFamily(runtime) || runtime == RuntimeDM8 ||
 		runtime == RuntimeKingbase || runtime == RuntimeOpenGauss || runtime == RuntimeRedis || runtime == RuntimeEtcd
 }
 
@@ -117,7 +123,7 @@ func (a Input) Validate() error {
 	if !IsSupportedRuntime(a.Runtime) {
 		return errors.New("invalid runtime")
 	}
-	nativeResources := a.Runtime == RuntimeDM8 || a.Runtime == RuntimeKingbase || a.Runtime == RuntimeMySQL
+	nativeResources := a.Runtime == RuntimeDM8 || a.Runtime == RuntimeKingbase || IsMySQLFamily(a.Runtime)
 	if a.Runtime == RuntimeDM8 && a.SSLMode != "disable" {
 		return errors.New("DM8 uses an HTTPS probe with a local database connection")
 	}

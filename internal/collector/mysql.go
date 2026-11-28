@@ -7,9 +7,9 @@ import (
 	"net"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
+	"github.com/cuipengdba/dbsphere/internal/assets"
 	"github.com/cuipengdba/dbsphere/pkg/collectoradapter"
 	"github.com/go-sql-driver/mysql"
 )
@@ -17,6 +17,8 @@ import (
 var mysql84Version = regexp.MustCompile(`^8\.4\.(\d+)(?:[-+]|$)`)
 
 var ErrMySQLVersion = errors.New("MySQL monitoring requires MySQL 8.4 LTS")
+var ErrMariaDBVersion = errors.New("MariaDB monitoring requires MariaDB 11.4 LTS")
+var ErrGreatSQLVersion = errors.New("GreatSQL monitoring requires GreatSQL 8.0")
 var ErrMySQLReadOnly = errors.New("MySQL monitoring session is not read-only")
 
 type MySQLLockWait struct {
@@ -48,6 +50,9 @@ type MySQLReplicationChannel struct {
 	Applier         string                   `json:"applier"`
 	LastIOError     int                      `json:"lastIoError"`
 	RemainingDelay  *int64                   `json:"remainingDelaySeconds,omitempty"`
+	LagSeconds      *int64                   `json:"lagSeconds,omitempty"`
+	ConfiguredDelay *int64                   `json:"configuredDelaySeconds,omitempty"`
+	SourceID        string                   `json:"sourceId,omitempty"`
 	ReceivedApplied *bool                    `json:"receivedApplied,omitempty"`
 	Workers         []MySQLReplicationWorker `json:"workers,omitempty"`
 }
@@ -96,6 +101,8 @@ type MySQLMetrics struct {
 	BufferPool           *MySQLBufferPool          `json:"bufferPool,omitempty"`
 	UptimeSeconds        *uint64                   `json:"uptimeSeconds,omitempty"`
 	Questions            *uint64                   `json:"questions,omitempty"`
+	GroupMembers         []GreatSQLGroupMember     `json:"groupMembers,omitempty"`
+	GroupTruncated       bool                      `json:"groupTruncated,omitempty"`
 }
 
 type MySQLAdapter struct{}
@@ -105,7 +112,9 @@ var _ collectoradapter.Adapter = MySQLAdapter{}
 func (MySQLAdapter) Collect(ctx context.Context, target Target, password string) (collectoradapter.Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	connector, err := mysql.NewConnector(readOnlyMySQLConfig(target, password))
+	config := readOnlyMySQLConfig(target, password)
+	config.Params = nil
+	connector, err := mysql.NewConnector(config)
 	if err != nil {
 		return collectoradapter.Snapshot{}, err
 	}
@@ -116,7 +125,24 @@ func (MySQLAdapter) Collect(ctx context.Context, target Target, password string)
 		return collectoradapter.Snapshot{}, err
 	}
 	defer conn.Close()
-	return collectMySQLSnapshot(ctx, conn, target)
+	var version, comment string
+	if err := conn.QueryRowContext(ctx, `SELECT @@version, @@version_comment`).Scan(&version, &comment); err != nil {
+		return collectoradapter.Snapshot{}, err
+	}
+	report, err := mysqlFamilyIdentity(target.Runtime, version, comment)
+	if err != nil {
+		return collectoradapter.Snapshot{}, err
+	}
+	if target.Runtime == assets.RuntimeMariaDB {
+		if _, err := conn.ExecContext(ctx, `SET SESSION tx_read_only=ON, SESSION max_statement_time=2`); err != nil {
+			return collectoradapter.Snapshot{}, err
+		}
+		return collectMariaDBSnapshot(ctx, conn, target, version, report)
+	}
+	if _, err := conn.ExecContext(ctx, `SET SESSION transaction_read_only=ON, SESSION max_execution_time=2000`); err != nil {
+		return collectoradapter.Snapshot{}, err
+	}
+	return collectMySQLSnapshot(ctx, conn, target, version, report)
 }
 
 func readOnlyMySQLConfig(target Target, password string) *mysql.Config {
@@ -132,41 +158,22 @@ func readOnlyMySQLConfig(target Target, password string) *mysql.Config {
 	return config
 }
 
-func collectMySQLSnapshot(ctx context.Context, conn *sql.Conn, target Target) (collectoradapter.Snapshot, error) {
-	details := MySQLMetrics{Database: target.Database, LockWaits: []MySQLLockWait{}, TopSQL: []MySQLDigest{}, Replication: []MySQLReplicationChannel{}}
-	var comment string
+func collectMySQLSnapshot(ctx context.Context, conn *sql.Conn, target Target, version string, report collectoradapter.Report) (collectoradapter.Snapshot, error) {
+	details := MySQLMetrics{Version: version, Database: target.Database, LockWaits: []MySQLLockWait{}, TopSQL: []MySQLDigest{}, Replication: []MySQLReplicationChannel{}}
 	var performanceSchema, serverReadOnly, transactionReadOnly bool
-	err := conn.QueryRowContext(ctx, `SELECT @@version, @@version_comment, @@performance_schema,
-		(@@global.read_only OR @@global.super_read_only), @@session.transaction_read_only, @@global.max_connections, @@global.server_uuid`).Scan(&details.Version,
-		&comment, &performanceSchema, &serverReadOnly, &transactionReadOnly, &details.MaxConnections, &details.ServerUUID)
+	err := conn.QueryRowContext(ctx, `SELECT @@performance_schema, (@@global.read_only OR @@global.super_read_only),
+		@@session.transaction_read_only, @@global.max_connections, @@global.server_uuid`).Scan(
+		&performanceSchema, &serverReadOnly, &transactionReadOnly, &details.MaxConnections, &details.ServerUUID)
 	if err != nil {
 		return collectoradapter.Snapshot{}, err
 	}
-	parts := mysql84Version.FindStringSubmatch(details.Version)
-	if len(parts) != 2 || !strings.Contains(strings.ToLower(comment), "mysql") {
-		return collectoradapter.Snapshot{}, ErrMySQLVersion
-	}
-	patch, err := strconv.Atoi(parts[1])
-	if err != nil || patch > 99 {
-		return collectoradapter.Snapshot{}, ErrMySQLVersion
-	}
-	if !transactionReadOnly {
-		return collectoradapter.Snapshot{}, ErrMySQLReadOnly
+	if err := setMySQLFamilyTransport(ctx, conn, target, &report, transactionReadOnly, serverReadOnly); err != nil {
+		return collectoradapter.Snapshot{}, err
 	}
 	details.ServerReadOnly = &serverReadOnly
-	report := collectoradapter.Report{Contract: collectoradapter.ContractVersion, Engine: "mysql", Profile: "mysql-8.4",
-		Version: 80400 + patch, Role: "writable", Transport: collectoradapter.Transport{ReadOnly: true}}
-	if serverReadOnly {
-		report.Role = "read_only"
-	}
-	if target.SSLMode == "require" {
-		report.Transport.Encrypted, report.Transport.Verified = true, true
-		var name string
-		_ = conn.QueryRowContext(ctx, `SHOW SESSION STATUS LIKE 'Ssl_version'`).Scan(&name, &report.Transport.Protocol)
-	}
 	if performanceSchema {
 		report.Signals = collectMySQLPerformance(ctx, conn, target.Database, &details)
-		if len(details.Replication) > 0 {
+		if len(details.Replication) > 0 && report.Engine == assets.RuntimeMySQL {
 			report.Role = "replica"
 		}
 	} else {
@@ -175,11 +182,18 @@ func collectMySQLSnapshot(ctx context.Context, conn *sql.Conn, target Target) (c
 			report.Signals = append(report.Signals, signal)
 		}
 	}
+	if report.Engine == assets.RuntimeGreatSQL {
+		report.Signals = append(report.Signals, collectGreatSQLGroup(ctx, conn, performanceSchema, &details, &report.Role))
+	}
+	return mysqlFamilySnapshot(details, report), nil
+}
+
+func mysqlFamilySnapshot(details MySQLMetrics, report collectoradapter.Report) collectoradapter.Snapshot {
 	metrics := map[string]any{"mysql": details, "version_num": report.Version, "role": report.Role}
 	if details.Connections != nil {
 		metrics["connections"], metrics["max_connections"] = *details.Connections, details.MaxConnections
 	}
-	return collectoradapter.Snapshot{Metrics: metrics, Report: report}, nil
+	return collectoradapter.Snapshot{Metrics: metrics, Report: report}
 }
 
 var mysqlSignalSources = [...]collectoradapter.Signal{
@@ -219,14 +233,7 @@ func collectMySQLPerformance(ctx context.Context, conn *sql.Conn, schema string,
 		details.LockWaits, details.LocksTruncated = details.LockWaits[:20], true
 	}
 
-	details.TopSQL, err = readMySQLRows(ctx, conn, `SELECT DIGEST, COUNT_STAR, SUM_TIMER_WAIT / 1000000000,
-		AVG_TIMER_WAIT / 1000000000, SUM_ROWS_EXAMINED,SUM_ROWS_SENT,SUM_ERRORS,
-		NULLIF(QUANTILE_95,0) / 1000000000,NULLIF(QUANTILE_99,0) / 1000000000,SUM_CREATED_TMP_DISK_TABLES,CAST(FIRST_SEEN AS CHAR)
-		FROM performance_schema.events_statements_summary_by_digest
-		WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL AND COUNT_STAR>0 ORDER BY SUM_TIMER_WAIT DESC,DIGEST LIMIT 15`,
-		func(r *sql.Rows, v *MySQLDigest) error {
-			return r.Scan(&v.Digest, &v.Calls, &v.TotalMS, &v.MeanMS, &v.RowsExamined, &v.RowsSent, &v.Errors, &v.P95MS, &v.P99MS, &v.TempDisk, &v.FirstSeen)
-		}, schema)
+	details.TopSQL, err = mysqlFamilyDigests(ctx, conn, schema, true)
 	signals[2] = mysqlSignalStatus(signals[2], err)
 
 	details.Replication, err = readMySQLRows(ctx, conn, `SELECT r.CHANNEL_NAME, COALESCE(r.SOURCE_UUID,''), r.SERVICE_STATE,
@@ -282,6 +289,22 @@ func collectMySQLPerformance(ctx context.Context, conn *sql.Conn, schema string,
 		signals[6].Status, signals[6].Reason = "partial", "Replication worker list is capped at 160"
 	}
 	return signals[:]
+}
+
+func mysqlFamilyDigests(ctx context.Context, conn *sql.Conn, schema string, quantiles bool) ([]MySQLDigest, error) {
+	quantileColumns := "NULL,NULL"
+	if quantiles {
+		quantileColumns = "NULLIF(QUANTILE_95,0) / 1000000000,NULLIF(QUANTILE_99,0) / 1000000000"
+	}
+	query := `SELECT DIGEST, COUNT_STAR, SUM_TIMER_WAIT / 1000000000,
+		AVG_TIMER_WAIT / 1000000000, SUM_ROWS_EXAMINED,SUM_ROWS_SENT,SUM_ERRORS,
+		` + quantileColumns + `,SUM_CREATED_TMP_DISK_TABLES,CAST(FIRST_SEEN AS CHAR)
+		FROM performance_schema.events_statements_summary_by_digest
+		WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL AND COUNT_STAR>0 ORDER BY SUM_TIMER_WAIT DESC,DIGEST LIMIT 15`
+	return readMySQLRows(ctx, conn, query, func(row *sql.Rows, digest *MySQLDigest) error {
+		return row.Scan(&digest.Digest, &digest.Calls, &digest.TotalMS, &digest.MeanMS, &digest.RowsExamined,
+			&digest.RowsSent, &digest.Errors, &digest.P95MS, &digest.P99MS, &digest.TempDisk, &digest.FirstSeen)
+	}, schema)
 }
 
 func collectMySQLWorkers(ctx context.Context, conn *sql.Conn, channels []MySQLReplicationChannel) (bool, error) {

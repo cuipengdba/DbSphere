@@ -33,6 +33,8 @@ var reviewSourceKinds = []string{
 	"etcd_health_degraded",
 	"etcd_disk_latency",
 	"statement_retest",
+	mariaDBReplicaGroup,
+	greatSQLGroup,
 }
 
 var reviewNumericPaths = []struct {
@@ -57,6 +59,9 @@ var reviewNumericPaths = []struct {
 	{"baselineResetPairs", []string{"baseline", "resetPairs"}},
 	{"currentResetPairs", []string{"current", "resetPairs"}},
 	{"sqlAverageRatio", []string{"ratio"}},
+	{"replicaLagSeconds", []string{"replicaLagSeconds"}},
+	{"affectedChannels", []string{"affectedChannels"}},
+	{"affectedGroupMembers", []string{"affectedGroupMembers"}},
 }
 
 func reviewSignals(payload map[string]any) map[string]float64 {
@@ -166,6 +171,10 @@ func fallbackEvidenceReview(sources []ai.ReviewSource) ai.EvidenceReview {
 			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "采集异常可能来自目标不可达、认证或采集链路，需要结合连接和权限状态区分。", EvidenceIDs: []string{item.ID}})
 		case "alert_firing":
 			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "监控规则已触发。按触发时间比较同窗采样，核对异常是否集中在关联层。", EvidenceIDs: []string{item.ID}})
+		case mariaDBReplicaGroup:
+			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "副本报告复制线程异常或超过配置的延迟。核对原始采样中的线程状态、延迟设置与恢复样本。", EvidenceIDs: []string{item.ID}})
+		case greatSQLGroup:
+			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "组视图报告成员异常或缺席。核对同组其他成员的观测与重新入组证据。", EvidenceIDs: []string{item.ID}})
 		}
 		if len(result.Claims) != 0 {
 			first = item

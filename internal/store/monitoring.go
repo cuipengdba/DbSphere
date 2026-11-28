@@ -43,7 +43,7 @@ func (s *Postgres) MonitoringSeries(ctx context.Context, ids []string, params ur
 	var values []json.RawMessage
 	var query string
 	switch params.Get("metricProfile") {
-	case "mysql":
+	case "mysql", "mariadb", "greatsql":
 		query = mysqlSeriesSQL
 	case "redis":
 		query = redisSeriesSQL
@@ -102,7 +102,7 @@ const mysqlSeriesSQL = `SELECT jsonb_build_object(
 		nullif((s.metrics_json#>>'{mysql,bufferPool,pages}')::numeric,0)),
 	'mysqlPendingIO',max((s.metrics_json#>>'{mysql,bufferPool,pendingReads}')::numeric+(s.metrics_json#>>'{mysql,bufferPool,pendingWrites}')::numeric),
 	'latestSampleId',(array_agg(s.id ORDER BY s.collected_at DESC,s.id DESC))[1])
-	FROM samples s JOIN assets a ON a.id=s.asset_id AND a.runtime='mysql'
+	FROM samples s JOIN assets a ON a.id=s.asset_id AND a.runtime IN ('mysql','mariadb','greatsql')
 	WHERE s.asset_id=$1 AND s.collected_at>=$2 AND s.collected_at<=$3 AND s.metrics_json ? 'mysql'
 	GROUP BY date_bin(make_interval(mins=>$4::int),s.collected_at,timestamptz '2000-01-01 UTC') ORDER BY 1`
 

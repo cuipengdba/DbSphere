@@ -625,6 +625,8 @@ function assetRuntimeLabel(asset) {
   if (asset.runtime === 'opengauss') return 'openGauss';
   if (asset.runtime === 'dm8') return '达梦 DM8';
   if (asset.runtime === 'mysql') return 'MySQL 8.4';
+  if (asset.runtime === 'mariadb') return 'MariaDB 11.4';
+  if (asset.runtime === 'greatsql') return 'GreatSQL 8.0';
   if (asset.runtime === 'k8s') return `K8S${asset.namespace ? ' / ' + asset.namespace : ''}`;
   return asset.runtime === 'managed' ? '托管 PG' : 'Linux';
 }
@@ -766,7 +768,9 @@ function attachCollectionHistory(detail, assetID) {
   else detail.prepend(link);
 }
 
-const engineDiagnosisNames = { mysql: 'MySQL', redis: 'Redis', etcd: 'etcd' };
+const mysqlFamilyNames = { mysql: 'MySQL', mariadb: 'MariaDB', greatsql: 'GreatSQL' };
+const isMySQLFamily = runtime => Object.hasOwn(mysqlFamilyNames, runtime);
+const engineDiagnosisNames = { ...mysqlFamilyNames, redis: 'Redis', etcd: 'etcd' };
 
 function attachEngineDiagnosis(detail, asset) {
   if (!pg18Store) return;
@@ -789,7 +793,7 @@ function renderEngineDiagnosisSample(engine, sample) {
     else block.append(cell('p', signal?.status === 'ok' ? '本次采样无记录。' : '采集缺口。', 'hint'));
     if (signal?.status !== 'ok' && signal?.reason) block.append(cell('p', signal.reason, 'hint'));
   };
-  if (engine === 'mysql') {
+  if (isMySQLFamily(engine)) {
     table('InnoDB 锁等待', ['等待线程', '阻塞线程', '对象', '锁模式'], metrics.lockWaits?.map(wait => [
       wait.waitingThread || '未采集', wait.blockingThread || '未采集',
       [wait.schema, wait.table].filter(Boolean).join('.') || '未采集', wait.mode || '未采集'
@@ -801,10 +805,13 @@ function renderEngineDiagnosisSample(engine, sample) {
     table('同期累计 SQL 统计', ['指纹', '调用', '平均耗时', 'P95'], metrics.topSql?.map(row => [
       row.digest, reading(row.calls), reading(row.meanMs, ' ms'), reading(row.p95Ms, ' ms')
     ]), signals.get('sqlPerformance'));
-    table('同期复制状态', ['通道', '接收线程', '应用线程', '延迟等待', '最近 I/O 错误码'], metrics.replication?.map(row => [
+    table('同期复制状态', ['通道', '接收线程', '应用线程', '复制落后', '延迟等待', '最近 I/O 错误码'], metrics.replication?.map(row => [
       row.name || '默认', row.receiver || '未采集', row.applier || '未采集',
-      reading(row.remainingDelaySeconds, ' s'), row.lastIoError ?? '未采集'
+      reading(row.lagSeconds, ' s'), reading(row.remainingDelaySeconds, ' s'), row.lastIoError ?? '未采集'
     ]), signals.get('replication'));
+    if (engine === 'greatsql') table('组复制成员', ['成员', '地址', '状态', '角色'], metrics.groupMembers?.map(row => [
+      row.id, `${row.host}:${row.port}`, row.state, row.role
+    ]), signals.get('groupReplication'));
   } else if (engine === 'redis') {
     const states = {baseline_missing: '缺少窗口基线', sample_gap: '上一采样失败', process_changed: 'Redis 进程已更换',
       window_missing: '计数窗口不可用', counter_reset: '检测到计数器重置', observed: '已核对相邻采样'};
@@ -859,7 +866,7 @@ async function showEngineDiagnosis(params) {
     if (request.signal.aborted) return;
     const engine = engineDiagnosisNames[asset.runtime];
     if (!engine) {
-      target.replaceChildren(cell('p', '此资产没有 MySQL、Redis 或 etcd 专项诊断。', 'empty'));
+      target.replaceChildren(cell('p', '此资产没有可用的引擎专项诊断。', 'empty'));
       return;
     }
     const selected = history.samples.find(sample => sample.sampleId === params.get('sample')) ||
@@ -1444,7 +1451,7 @@ function renderAssets(assets, summary = '') {
       label.append(pick, ' 选择体检');
       info.append(label);
     }
-    const version = asset.runtime === 'mysql' ? (asset.versionNum ? `MySQL 8.4.${asset.versionNum % 100}` : 'MySQL 待识别')
+    const version = isMySQLFamily(asset.runtime) ? (asset.versionNum ? `${mysqlFamilyNames[asset.runtime]} ${Math.floor(asset.versionNum / 10000)}.${Math.floor(asset.versionNum / 100) % 100}.${asset.versionNum % 100}` : `${mysqlFamilyNames[asset.runtime]} 待识别`)
       : ['redis','etcd'].includes(asset.runtime) ? (asset.versionNum ? `${assetRuntimeLabel(asset)} ${Math.floor(asset.versionNum / 10000)}.${Math.floor(asset.versionNum / 100) % 100}.${asset.versionNum % 100}` : `${assetRuntimeLabel(asset)} 待识别`)
       : ['dm8','kingbase','opengauss'].includes(asset.runtime) ? assetRuntimeLabel(asset)
         : `PG ${asset.versionNum ? Math.floor(asset.versionNum / 10000) : '待识别'}${asset.pg14Eol ? ' · EOL' : ''}`;
@@ -1546,7 +1553,7 @@ function readinessEngineVersion(report) {
   const major = Math.floor(version / 10000), minor = Math.floor(version / 100) % 100, patch = version % 100;
   if (report.runtime === 'opengauss') return `openGauss ${major}.${minor}.${patch}`;
   if (report.runtime === 'dm8' || report.runtime === 'kingbase') return `V${major} 系列`;
-  if (['mysql', 'redis', 'etcd'].includes(report.runtime)) return `${major}.${minor}.${patch}`;
+  if (isMySQLFamily(report.runtime) || ['redis', 'etcd'].includes(report.runtime)) return `${major}.${minor}.${patch}`;
   if (report.product === 'highgo') return `兼容内核 ${major}.${version % 10000}`;
   return major >= 10 ? `${major}.${version % 10000}` : `${major}.${minor}.${patch}`;
 }
@@ -1613,17 +1620,19 @@ async function showAsset(id, layer, background = false) {
   if (!valid()) return;
   const changePanel = () => window.DbSphereChangeGovernance.create(asset,
     new URLSearchParams(window.location.hash.split('?')[1]).get('change'), {api, role:currentRole, formatTime});
-  if (asset.runtime === 'mysql') {
+  if (isMySQLFamily(asset.runtime)) {
     renderMySQLAsset(detail, asset, samples);
-    appendSiteCollection(detail, asset);
-    detail.append(haHistoryLink(id));
+    if (asset.runtime === 'mysql') {
+      appendSiteCollection(detail, asset);
+      detail.append(haHistoryLink(id));
+    }
     attachEngineDiagnosis(detail, asset);
     attachCollectionHistory(detail, id);
-    const settings = await api(`/api/assets/${id}/routing`).catch(() => null);
+    const settings = asset.runtime === 'mysql' ? await api(`/api/assets/${id}/routing`).catch(() => null) : null;
     if (!valid()) return;
     if (settings) renderRoutingSettings(detail, asset, settings, samples[0]?.collectedAt === asset.lastSampleAt ? samples[0] : null);
     if (readiness) detail.append(readinessPanel(readiness));
-    if (nativeOverview) detail.append(changePanel());
+    if (nativeOverview && asset.runtime === 'mysql') detail.append(changePanel());
     return;
   }
   if (asset.runtime === 'dm8') {
@@ -2450,7 +2459,7 @@ function renderEtcdAsset(detail, asset, samples) {
 
 function renderMySQLAsset(detail, asset, samples) {
   detail.replaceChildren(cell('h3', asset.name),
-    cell('p', `${asset.host}:${asset.port}/${asset.database} · MySQL 8.4`),
+    cell('p', `${asset.host}:${asset.port}/${asset.database} · ${mysqlFamilyNames[asset.runtime]}`),
     cell('p', `采集状态：${assetHealth(asset).label} · ${formatTime(asset.lastSampleAt)}${asset.lastError ? ' · ' + asset.lastError : ''}`));
   const sample = samples[0];
   const metrics = sample?.status === 'ok' && sample.collectedAt === asset.lastSampleAt ? sample.metrics : null;
@@ -2460,7 +2469,7 @@ function renderMySQLAsset(detail, asset, samples) {
   }
   const data = metrics.mysql;
   const report = metrics.adapter;
-  const role = { writable: '可写实例', read_only: '只读实例', replica: '复制副本' }[report.role];
+  const role = { writable: '可写实例', read_only: '只读实例', replica: '复制副本', primary: '组复制主成员', secondary: '组复制从成员' }[report.role];
   const transport = report.transport;
   const tls = transport.verified ? `证书与主机名已验证${transport.protocol ? ' · ' + transport.protocol : ''}` : '未启用 TLS';
   const grid = cell('div', '', 'metric-grid');
@@ -2473,7 +2482,7 @@ function renderMySQLAsset(detail, asset, samples) {
   const coverage = cell('details', '', 'settings-details');
   coverage.append(cell('summary', '采集能力与缺口'));
   const labels = {connections:'连接状态',lockWaits:'InnoDB 锁等待',sqlPerformance:'Top SQL 指纹',replication:'复制状态',
-    innodbBufferPool:'InnoDB 缓冲池',activeTransactions:'活跃事务',replicaWorkers:'复制工作线程'};
+    innodbBufferPool:'InnoDB 缓冲池',activeTransactions:'活跃事务',replicaWorkers:'复制工作线程',groupReplication:'组复制成员'};
   const status = { ok: '已采集', partial: '部分采集', limited_permissions: '权限受限', not_configured: '未启用', unavailable: '采集失败' };
   const table = (headings, rows) => {
     const block = cell('div', '', 'monitor-table');
@@ -2487,8 +2496,8 @@ function renderMySQLAsset(detail, asset, samples) {
   const available = key => report.signals.some(signal => signal.key === key && signal.status === 'ok');
   const format = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 2});
   const value = reading => Number.isFinite(reading) ? format.format(reading) : '未采集';
-  const live = cell('a', '查看 MySQL 实时趋势', 'monitor-link');
-  live.href = '#live?' + new URLSearchParams({engine:'mysql',asset:asset.id});
+  const live = cell('a', `查看 ${mysqlFamilyNames[asset.runtime]} 实时趋势`, 'monitor-link');
+  live.href = '#live?' + new URLSearchParams({engine:asset.runtime,asset:asset.id});
   detail.append(live);
   if (data.bufferPool) {
     const pool = data.bufferPool;
@@ -2529,14 +2538,22 @@ function renderMySQLAsset(detail, asset, samples) {
   } else detail.append(cell('p', available('sqlPerformance') ? '指定数据库暂无指纹数据。' : '本次 SQL 指纹信号不可用。', 'empty'));
   detail.append(cell('h3', '复制通道'));
   if (available('replication') && data.replication?.length) {
-    detail.append(table(['通道', '源实例 UUID', '接收线程', '应用线程', '最近 I/O 错误码','延迟等待秒'], data.replication.map(row => [
-      row.name || '默认', row.sourceUuid || '未知', row.receiver, row.applier, value(row.lastIoError),value(row.remainingDelaySeconds)
+    detail.append(table(['通道', '源实例标识', '接收线程', '应用线程', '最近 I/O 错误码', '落后秒数', '延迟等待秒'], data.replication.map(row => [
+      row.name || '默认', row.sourceUuid || row.sourceId || '未采集', row.receiver, row.applier, value(row.lastIoError), value(row.lagSeconds), value(row.remainingDelaySeconds)
     ])));
     const workerRows = data.replication.flatMap(channel => (channel.workers || []).map(row => [channel.name || '默认',
       row.id,row.state,row.applying ? '应用中' : '—',value(row.lastApplyMs),value(row.lastError)]));
     if (workerRows.length) detail.append(cell('h4','复制工作线程'),table(['通道','工作线程','状态','事务','最近应用毫秒','错误码'],workerRows));
   } else detail.append(cell('p', available('replication') ? '本次采样未发现入站复制通道。' : '本次复制信号不可用。', 'empty'));
-  const replicaEvent = recentEvents.find(event=>event.assetId===asset.id && event.kind==='mysql_ha_replication');
+  if (asset.runtime === 'greatsql') {
+    detail.append(cell('h3', '组复制成员'));
+    if (data.groupMembers?.length) detail.append(table(['成员', '地址', '状态', '角色', '版本'], data.groupMembers.map(row => [
+      row.id, `${row.host}:${row.port}`, row.state, row.role, row.version
+    ])));
+    else detail.append(cell('p', '当前采样没有可展示的组复制成员。', 'empty'));
+  }
+  const groupEvent = {mysql:'mysql_ha_replication',mariadb:'mariadb_ha_replication',greatsql:'greatsql_ha_group'}[asset.runtime];
+  const replicaEvent = recentEvents.find(event=>event.assetId===asset.id && event.kind===groupEvent);
   if (replicaEvent) {
     const link=cell('a','查看复制通道事件','monitor-link');
     link.href='#incidents?'+new URLSearchParams({event:replicaEvent.id});
@@ -3420,7 +3437,7 @@ function renderCollectorStatus(status) {
   if (status.cycle?.atBatchLimit) summary.append(cell('p', `最近一轮领取了 ${status.batchLimit} 个任务。`, 'hint'));
   summary.append(cell('p', '轮次统计来自当前进程的常规采集队列。所有副本的任务、租约和重试记录保存在 PostgreSQL 18。', 'hint'));
   if (summary.nextElementSibling) return;
-  const engines = {postgres:'PostgreSQL',highgo:'瀚高',mysql:'MySQL 8.4',dm8:'达梦 DM8',kingbase:'金仓 V9',opengauss:'openGauss',redis:'Redis',etcd:'etcd'};
+  const engines = {postgres:'PostgreSQL',highgo:'瀚高',mysql:'MySQL 8.4',mariadb:'MariaDB 11.4',greatsql:'GreatSQL 8.0',dm8:'达梦 DM8',kingbase:'金仓 V9',opengauss:'openGauss',redis:'Redis',etcd:'etcd'};
   const runtimes = {linux:'Linux',k8s:'Kubernetes',managed:'托管'};
   const queue = cell('div', '', 'monitor-table');
   queue.setAttribute('aria-live', 'polite');
@@ -3797,7 +3814,7 @@ function setupAssetImport() {
     return '#sample?' + new URLSearchParams({asset: assetId, sample: sampleId, return: `assets?batch=${batch.id}`});
   }
   function acceptanceSummary(includeNames) {
-    const runtimes = ['linux', 'k8s', 'managed', 'mysql', 'dm8', 'kingbase', 'opengauss', 'redis', 'etcd'];
+    const runtimes = ['linux', 'k8s', 'managed', 'mysql', 'mariadb', 'greatsql', 'dm8', 'kingbase', 'opengauss', 'redis', 'etcd'];
     const buildReport = (item, report) => {
       if (!report) return null;
       const result = {
@@ -4031,7 +4048,7 @@ function setupAssetImport() {
 
 setupAssetImport();
 
-function databaseRuntimeGroup(runtime) { return ['dm8','mysql','kingbase','opengauss','redis','etcd'].includes(runtime) ? runtime : 'postgres'; }
+function databaseRuntimeGroup(runtime) { return isMySQLFamily(runtime) || ['dm8','kingbase','opengauss','redis','etcd'].includes(runtime) ? runtime : 'postgres'; }
 
 function editAsset(asset) {
   editingAsset = asset.id;
@@ -4054,7 +4071,7 @@ function editAsset(asset) {
   $('asset-submit').textContent = '更新资产';
   $('asset-dialog').dataset.mode = 'edit';
   $('asset-dialog-title').textContent = asset.runtime === 'dm8' ? '编辑达梦 DM8 实例' :
-    asset.runtime === 'mysql' ? '编辑 MySQL 实例' : asset.runtime === 'kingbase' ? '编辑金仓 V9 实例' :
+    isMySQLFamily(asset.runtime) ? `编辑 ${mysqlFamilyNames[asset.runtime]} 实例` : asset.runtime === 'kingbase' ? '编辑金仓 V9 实例' :
     asset.runtime === 'opengauss' ? '编辑 openGauss 实例' : asset.runtime === 'redis' ? '编辑 Redis 实例' : asset.runtime === 'etcd' ? '编辑 etcd 成员' : '编辑 PostgreSQL 实例';
   $('asset-error').textContent = '';
   if (!$('asset-dialog').open) $('asset-dialog').showModal();
@@ -4075,7 +4092,7 @@ function resetEdit() {
   $('asset-integrations').open = false;
 }
 
-const replayLayers = { app: '应用 Trace', entry: '入口探测', storage: '容器与存储', postgres: 'PostgreSQL', mysql: 'MySQL', dm8: '达梦 DM8', kingbase: '金仓 V9', opengauss: 'openGauss', redis: 'Redis', etcd: 'etcd', sql: 'SQL', linux: 'Linux', k8s: 'Kubernetes', replication: '复制与高可用', notification: '通知投递',
+const replayLayers = { app: '应用 Trace', entry: '入口探测', storage: '容器与存储', postgres: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB', greatsql: 'GreatSQL', dm8: '达梦 DM8', kingbase: '金仓 V9', opengauss: 'openGauss', redis: 'Redis', etcd: 'etcd', sql: 'SQL', linux: 'Linux', k8s: 'Kubernetes', replication: '复制与高可用', notification: '通知投递',
   pooler: 'PgBouncer', response: '处置', ai: 'AI 辅助' };
 const replayStrength = { direct: '直接证据', correlated: '时间相关', conflict: '标识不符', insufficient: '证据不足', record: '事件记录' };
 const replayKinds = { trace_span: '应用 Span', event_started: '事件开始', event_ended: '事件关闭', alert_firing: '告警触发', alert_recovered: '告警恢复',
@@ -4420,7 +4437,7 @@ function investigationPanel(event, replay, analysis, scope, grafanaLink, impact)
   panel.append(grid);
   const phases = [['before', '故障前'], ['during', '触发时'], ['peak', '峰值'], ['after', '恢复后']];
   const layers = [['all', '全部'], ['app', '应用'], ['pooler', '入口与连接池'], ['postgres', '数据库'], ['infra', 'Linux / Kubernetes'], ['storage', '容器 / 磁盘 / PVC']];
-  const layerKeys = {app: ['app'], pooler: ['entry', 'pooler'], postgres: ['postgres', 'mysql', 'dm8', 'kingbase', 'opengauss', 'redis', 'sql', 'replication'], infra: ['linux', 'k8s', 'etcd'], storage: ['storage']};
+  const layerKeys = {app: ['app'], pooler: ['entry', 'pooler'], postgres: ['postgres', 'mysql', 'mariadb', 'greatsql', 'dm8', 'kingbase', 'opengauss', 'redis', 'sql', 'replication'], infra: ['linux', 'k8s', 'etcd'], storage: ['storage']};
   const comparisons = new Map((replay.comparison || []).map(row => [row.phase, row]));
   if (replay.peak) comparisons.set('peak', replay.peak);
   const graph = analysis.graph || { nodes: [], edges: [] };
@@ -5470,7 +5487,7 @@ function eventLogRetest(event) {
 function incidentDependencyPanel(data, event) {
   const panel = cell('section', '', 'incident-dependency');
   panel.append(cell('h4', '跨数据库调用与基础设施证据'));
-  const labels = {postgres:'PostgreSQL',mysql:'MySQL',dm8:'达梦 DM8',kingbase:'金仓 V9',opengauss:'openGauss',redis:'Redis',etcd:'etcd'};
+  const labels = {postgres:'PostgreSQL',mysql:'MySQL',mariadb:'MariaDB',greatsql:'GreatSQL',dm8:'达梦 DM8',kingbase:'金仓 V9',opengauss:'openGauss',redis:'Redis',etcd:'etcd'};
   const millis = value => Number.isFinite(value) ? `${value.toFixed(2)} ms` : '未采集';
   const modal = cell('dialog', '', 'log-dialog log-raw');
   const content = cell('div', '');
@@ -5633,7 +5650,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
     cell('small', `事件 ID ${event.id}`));
   if (['availability', 'replication'].includes(event.eventGroup) || /_ha_/.test(event.eventGroup || '')) {
     const asset = allAssets.find(item => item.id === event.assetId);
-    if (!asset || !['redis', 'etcd'].includes(asset.runtime)) summary.append(haHistoryLink(event.assetId, event));
+    if (!asset || !['mariadb', 'greatsql', 'redis', 'etcd'].includes(asset.runtime)) summary.append(haHistoryLink(event.assetId, event));
   }
   const memberCount = new Set(impact?.members?.map(member => member.assetId)).size;
   const services = analysis.traceCoverage?.serviceImpact?.filter(service => service.errorTraces > 0).length || 0;
@@ -5653,7 +5670,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
   let grafanaLink = null;
   if (integrations?.grafana) {
     const asset = allAssets.find(item => item.id === event.assetId);
-    const mysql = asset?.runtime === 'mysql' || event.kind?.startsWith('mysql');
+    const mysql = isMySQLFamily(asset?.runtime) || /^(mysql|mariadb|greatsql)_/.test(event.kind || '');
     const dm8 = asset?.runtime === 'dm8' || event.kind?.startsWith('dm8');
     const opengauss = asset?.runtime === 'opengauss' || event.kind?.startsWith('opengauss');
     const kingbase = asset?.runtime === 'kingbase' || event.kind?.startsWith('kingbase');
@@ -6395,7 +6412,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
       row.append(button);
     }
     const recoverySample = evidence.kind === 'alert_recovered' || evidence.kind === 'collection_recovered';
-    if ((recoverySample || ['alert_firing', 'alert_suppressed', 'opengauss_lock_wait'].includes(evidence.kind)) &&
+    if ((recoverySample || ['alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'mariadb_ha_replication', 'greatsql_ha_group'].includes(evidence.kind)) &&
         sampleUUID.test(evidence.payload.sampleId || '')) {
       const label = recoverySample ? '查看恢复采样' : '查看触发采样';
       const link = cell('a', label, 'monitor-link');
@@ -6653,7 +6670,7 @@ $('silence-form').addEventListener('submit', async event => {
 $('runtime').addEventListener('change', (event) => {
   const k8s = event.target.value === 'k8s';
   const linux = event.target.value === 'linux';
-  const mysql = event.target.value === 'mysql';
+  const mysql = isMySQLFamily(event.target.value);
   const dm8 = event.target.value === 'dm8';
   const kingbase = event.target.value === 'kingbase';
   const opengauss = event.target.value === 'opengauss';
@@ -6666,8 +6683,8 @@ $('runtime').addEventListener('change', (event) => {
   event.target.dataset.previousRuntime = event.target.value;
   const form = $('asset-form');
   if (!editingAsset && previousEngine !== nextEngine) {
-    const ports = {postgres:'5432', mysql:'3306', dm8:'5236', kingbase:'54321', opengauss:'5432', redis:'6379', etcd:'2379'};
-    const names = {postgres:'postgres', mysql:'', dm8:'DAMENG', kingbase:'test', opengauss:'postgres', redis:'0', etcd:'etcd'};
+    const ports = {postgres:'5432', mysql:'3306', mariadb:'3306', greatsql:'3306', dm8:'5236', kingbase:'54321', opengauss:'5432', redis:'6379', etcd:'2379'};
+    const names = {postgres:'postgres', mysql:'', mariadb:'', greatsql:'', dm8:'DAMENG', kingbase:'test', opengauss:'postgres', redis:'0', etcd:'etcd'};
     if (form.elements.port.value === ports[previousEngine]) form.elements.port.value = ports[nextEngine];
     if (form.elements.database.value === names[previousEngine]) form.elements.database.value = names[nextEngine];
     if (previous === 'dm8') form.elements.sslMode.value = 'require';

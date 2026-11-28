@@ -28,7 +28,7 @@ func (s *Postgres) engineDiagnosis(ctx context.Context, assetID string, params u
 const engineDiagnosisSQL = `WITH recent AS MATERIALIZED (
 	SELECT s.id,s.collected_at,s.status,s.error,s.metrics_json AS m,a.runtime AS engine
 	FROM samples s JOIN assets a ON a.id=s.asset_id
-	WHERE s.asset_id=$1 AND a.runtime IN ('mysql','redis','etcd') AND s.collected_at>=$2 AND s.collected_at<$3
+	WHERE s.asset_id=$1 AND a.runtime IN ('mysql','mariadb','greatsql','redis','etcd') AND s.collected_at>=$2 AND s.collected_at<$3
 	ORDER BY s.collected_at DESC,s.id DESC LIMIT 102
 ), history AS (
 	SELECT * FROM recent
@@ -50,22 +50,24 @@ const engineDiagnosisSQL = `WITH recent AS MATERIALIZED (
 	WHERE e.asset_id=$1 AND e.started_at<$3 AND (e.ended_at IS NULL OR e.ended_at>=$2)
 	AND ev.observed_at>=$2 AND ev.observed_at<$3
 	AND e.event_group IN ('availability','telemetry',
-		'mysql_lock_wait','mysql_ha_replication','redis_eviction','redis_slots_unhealthy','redis_sentinel_failover',
+		'mysql_lock_wait','mysql_ha_replication','mariadb_ha_replication','greatsql_ha_group','redis_eviction','redis_slots_unhealthy','redis_sentinel_failover',
 		'etcd_health_degraded','etcd_disk_latency','etcd_leader_change')
 	AND ev.kind IN ('collection_error','collection_recovered','alert_firing','alert_unsuppressed','alert_recovered',
-		'mysql_lock_wait','mysql_ha_replication','redis_eviction','redis_slots_unhealthy','redis_sentinel_failover',
+		'mysql_lock_wait','mysql_ha_replication','mariadb_ha_replication','greatsql_ha_group','redis_eviction','redis_slots_unhealthy','redis_sentinel_failover',
 		'etcd_health_degraded','etcd_disk_latency','etcd_leader_change')
 	AND ev.payload_json->>'sampleId' IN (SELECT id::text FROM recent)
 ), projected AS (
-	SELECT o.*,o.m->o.engine AS data,o.m->(o.engine||'Interval') AS comparison
-	FROM observations o WHERE o.collected_at>=$2
+	SELECT o.*,profile.name AS metric_profile,o.m->profile.name AS data,o.m->(profile.name||'Interval') AS comparison
+	FROM observations o CROSS JOIN LATERAL (
+		SELECT CASE WHEN o.engine IN ('mariadb','greatsql') THEN 'mysql' ELSE o.engine END AS name
+	) profile WHERE o.collected_at>=$2
 )
 SELECT jsonb_build_object('sampleId',p.id,'at',p.collected_at,'status',p.status,'error',p.error,
 	'role',p.data->>'role','version',p.data->>'version','adapterRole',p.m#>>'{adapter,role}',
 	'signals',p.m#>'{adapter,signals}',
-	'data',CASE p.engine
+	'data',CASE p.metric_profile
 		WHEN 'mysql' THEN jsonb_build_object('lockWaits',p.data->'lockWaits','locksTruncated',p.data->'locksTruncated',
-			'activeTransactions',p.data->'activeTransactions','topSql',p.data->'topSql','replication',p.data->'replication')
+			'activeTransactions',p.data->'activeTransactions','topSql',p.data->'topSql','replication',p.data->'replication','groupMembers',p.data->'groupMembers')
 		WHEN 'redis' THEN jsonb_build_object('mode',p.data->'mode','memoryBytes',p.data->'memoryBytes',
 			'maxMemoryBytes',p.data->'maxMemoryBytes','latencyMs',p.data->'latencyMs','ops',p.data->'ops',
 			'blocked',p.data->'blocked','slotsFail',p.data->'slotsFail')
