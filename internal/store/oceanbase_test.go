@@ -24,7 +24,8 @@ func TestOceanBaseEventRecoveryRequiresDistinctWindowAndSameTenant(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	base := time.Now().UTC().Add(-10 * time.Minute)
+	// OceanBase records request timestamps at microsecond precision.
+	base := time.Now().UTC().Truncate(time.Microsecond).Add(-10 * time.Minute)
 	makeAsset := func(tenant string) string {
 		t.Helper()
 		raw, err := s.CreateAsset(ctx, assets.Input{Name: "OceanBase " + tenant, Host: "127.0.0.1", Port: 2881,
