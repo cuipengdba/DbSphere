@@ -147,8 +147,11 @@ func (a Input) Validate() error {
 	if a.Runtime == RuntimeOracle && (a.SSLMode != "require" || !ValidOracleService(a.Database)) {
 		return errors.New("Oracle requires a service name and verified TLS")
 	}
-	if a.Runtime == RuntimeOceanBase && !oceanBaseLoginPattern.MatchString(a.Username) {
-		return errors.New("OceanBase requires a tenant-qualified user: user@tenant or user@tenant#cluster")
+	if a.Runtime == RuntimeOceanBase {
+		_, tenant, _, ok := OceanBaseLogin(a.Username)
+		if !ok || strings.EqualFold(tenant, "sys") {
+			return errors.New("OceanBase requires a business tenant login: user@tenant or user@tenant#cluster")
+		}
 	}
 	nativeResources := a.Runtime == RuntimeDM8 || a.Runtime == RuntimeKingbase || IsMySQLFamily(a.Runtime)
 	if a.Runtime == RuntimeDM8 && a.SSLMode != "disable" {

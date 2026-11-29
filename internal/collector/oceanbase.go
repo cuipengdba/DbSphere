@@ -16,21 +16,22 @@ import (
 )
 
 var (
-	ErrOceanBaseVersion = errors.New("OceanBase monitoring requires Community Edition 4.3.5 LTS in MySQL mode")
-	ErrOceanBaseScope   = errors.New("OceanBase could not verify the configured user tenant and database")
-	ErrOceanBaseAccess  = errors.New("OceanBase authentication failed or access denied")
-	ErrOceanBaseConnect = errors.New("OceanBase connection failed")
-	ErrOceanBaseTLS = errors.New("OceanBase TLS verification failed")
-	ErrOceanBaseReadOnly = errors.New("OceanBase could not start a read-only transaction")
+	ErrOceanBaseVersion       = errors.New("OceanBase monitoring requires Community Edition 4.3.5 LTS in MySQL mode")
+	ErrOceanBaseScope         = errors.New("OceanBase could not verify the configured user tenant and database")
+	ErrOceanBaseAccess        = errors.New("OceanBase authentication failed or access denied")
+	ErrOceanBaseConnect       = errors.New("OceanBase connection failed")
+	ErrOceanBaseTLS           = errors.New("OceanBase TLS verification failed")
+	ErrOceanBaseReadOnly      = errors.New("OceanBase could not start a read-only transaction")
+	errOceanBaseAuditDisabled = errors.New("OceanBase SQL audit is disabled")
 )
 
 var oceanBaseVersion = regexp.MustCompile(`^5\.7\.25-OceanBase_CE-v4\.3\.5\.(\d{1,2})(?:[-+][A-Za-z0-9.+_-]+)?$`)
 
 const (
-	OceanBaseSlowMicros = 1_000_000
+	OceanBaseSlowMicros     = 1_000_000
 	OceanBaseRecoveryMicros = 500_000
-	oceanBaseMaxRequests = 256
-	oceanBaseMaxUnits = 64
+	oceanBaseMaxRequests    = 256
+	oceanBaseMaxUnits       = 64
 )
 
 type OceanBaseAdapter struct{}
@@ -38,59 +39,59 @@ type OceanBaseAdapter struct{}
 var _ collectoradapter.Adapter = OceanBaseAdapter{}
 
 type OceanBaseMetrics struct {
-	Version string `json:"version"`
-	Database string `json:"database"`
-	Tenant string `json:"tenant"`
-	TenantID int64 `json:"tenantId"`
-	Cluster string `json:"cluster,omitempty"`
-	ClusterID string `json:"clusterId,omitempty"`
-	Sessions *OceanBaseSessions `json:"sessions"`
-	Requests *OceanBaseRequests `json:"requests"`
-	Units []OceanBaseUnit `json:"units"`
-	UnitsCapped bool `json:"unitsCapped,omitempty"`
-	Nodes []OceanBaseNode `json:"nodes"`
-	NodesCapped bool `json:"nodesCapped,omitempty"`
+	Version     string             `json:"version"`
+	Database    string             `json:"database"`
+	Tenant      string             `json:"tenant"`
+	TenantID    int64              `json:"tenantId"`
+	Cluster     string             `json:"cluster,omitempty"`
+	ClusterID   string             `json:"clusterId,omitempty"`
+	Sessions    *OceanBaseSessions `json:"sessions"`
+	Requests    *OceanBaseRequests `json:"requests"`
+	Units       []OceanBaseUnit    `json:"units"`
+	UnitsCapped bool               `json:"unitsCapped,omitempty"`
+	Nodes       []OceanBaseNode    `json:"nodes"`
+	NodesCapped bool               `json:"nodesCapped,omitempty"`
 }
 
 type OceanBaseSessions struct {
-	Visible int64 `json:"visible"`
-	Active int64 `json:"active"`
-	Scope string `json:"scope"`
+	Visible int64  `json:"visible"`
+	Active  int64  `json:"active"`
+	Scope   string `json:"scope"`
 }
 
 type OceanBaseRequests struct {
-	From time.Time `json:"from"`
-	To time.Time `json:"to"`
-	Observed int `json:"observed"`
-	Slow int `json:"slow"`
-	PeakMicros int64 `json:"peakMicros"`
-	Capped bool `json:"capped,omitempty"`
-	Slowest []OceanBaseRequest `json:"slowest"`
+	From       time.Time          `json:"from"`
+	To         time.Time          `json:"to"`
+	Observed   int                `json:"observed"`
+	Slow       int                `json:"slow"`
+	PeakMicros int64              `json:"peakMicros"`
+	Capped     bool               `json:"capped,omitempty"`
+	Slowest    []OceanBaseRequest `json:"slowest"`
 }
 
 type OceanBaseRequest struct {
-	Node string `json:"node"`
-	RPCPort int `json:"rpcPort"`
-	SQLID string `json:"sqlId"`
-	AtMicros int64 `json:"atMicros"`
-	ElapsedMicros int64 `json:"elapsedMicros"`
-	ReturnCode int64 `json:"returnCode"`
+	Node          string `json:"node"`
+	RPCPort       int    `json:"rpcPort"`
+	SQLID         string `json:"sqlId"`
+	AtMicros      int64  `json:"atMicros"`
+	ElapsedMicros int64  `json:"elapsedMicros"`
+	ReturnCode    int64  `json:"returnCode"`
 }
 
 type OceanBaseUnit struct {
-	Node string `json:"node"`
-	RPCPort int `json:"rpcPort"`
-	Zone string `json:"zone"`
-	MemoryBytes int64 `json:"memoryBytes"`
-	LogBytes int64 `json:"logBytes"`
-	LogUsedBytes int64 `json:"logUsedBytes"`
-	DataUsedBytes int64 `json:"dataUsedBytes"`
+	Node          string `json:"node"`
+	RPCPort       int    `json:"rpcPort"`
+	Zone          string `json:"zone"`
+	MemoryBytes   int64  `json:"memoryBytes"`
+	LogBytes      int64  `json:"logBytes"`
+	LogUsedBytes  int64  `json:"logUsedBytes"`
+	DataUsedBytes int64  `json:"dataUsedBytes"`
 }
 
 type OceanBaseNode struct {
-	Node string `json:"node"`
-	RPCPort int `json:"rpcPort"`
-	Zone string `json:"zone"`
+	Node       string `json:"node"`
+	RPCPort    int    `json:"rpcPort"`
+	Zone       string `json:"zone"`
 	UnitStatus string `json:"unitStatus"`
 }
 
@@ -104,7 +105,7 @@ func oceanBaseIdentity(version string) (int, bool) {
 }
 
 func (OceanBaseAdapter) Collect(ctx context.Context, target Target, password string) (collectoradapter.Snapshot, error) {
-	user, tenant, _, ok := assets.OceanBaseLogin(target.Username)
+	user, tenant, expectedCluster, ok := assets.OceanBaseLogin(target.Username)
 	if !ok || strings.EqualFold(tenant, "sys") {
 		return collectoradapter.Snapshot{}, ErrOceanBaseScope
 	}
@@ -152,18 +153,42 @@ func (OceanBaseAdapter) Collect(ctx context.Context, target Target, password str
 	if err != nil || detail.Database != target.Database || detail.TenantID <= 1 || !strings.EqualFold(detail.Tenant, tenant) || !strings.EqualFold(mode, "MYSQL") {
 		return collectoradapter.Snapshot{}, ErrOceanBaseScope
 	}
+	var auditNodes, enabledAuditNodes int
+	clusterErr := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(CASE WHEN NAME='cluster_id' THEN VALUE END),''),
+		COALESCE(MAX(CASE WHEN NAME='cluster' THEN VALUE END),''),
+		COALESCE(SUM(NAME='enable_sql_audit'),0),
+		COALESCE(SUM(NAME='enable_sql_audit' AND LOWER(VALUE) IN ('1','on','true')),0)
+		FROM oceanbase.GV$OB_PARAMETERS WHERE NAME IN ('cluster_id','cluster','enable_sql_audit')`).
+		Scan(&detail.ClusterID, &detail.Cluster, &auditNodes, &enabledAuditNodes)
+	if clusterErr == nil && (detail.ClusterID == "" || detail.Cluster == "") {
+		clusterErr = sql.ErrNoRows
+	}
+	if clusterErr != nil {
+		detail.ClusterID, detail.Cluster = "", ""
+	}
+	if expectedCluster != "" && (clusterErr != nil || !strings.EqualFold(expectedCluster, detail.Cluster)) {
+		return collectoradapter.Snapshot{}, ErrOceanBaseScope
+	}
 	report := collectoradapter.Report{Contract: collectoradapter.ContractVersion, Engine: assets.RuntimeOceanBase,
 		Product: "OceanBase Community Edition", Profile: "oceanbase-4.3.5-mysql", Version: version, Role: "tenant",
 		Transport: collectoradapter.Transport{ReadOnly: true, Encrypted: target.SSLMode == "require", Verified: target.SSLMode == "require"},
-		Signals: []collectoradapter.Signal{{Key: "server", Source: "VERSION / EFFECTIVE_TENANT_ID / DBA_OB_TENANTS", Status: "ok"}}}
+		Signals:   []collectoradapter.Signal{{Key: "server", Source: "VERSION / EFFECTIVE_TENANT_ID / DBA_OB_TENANTS", Status: "ok"}}}
 	read := func(key, source string, err error) {
 		signal := mysqlSignalStatus(collectoradapter.Signal{Key: key, Source: source}, err)
 		if signal.Reason == "Performance Schema query failed" {
 			signal.Reason = "OceanBase 视图暂不可用"
 		}
+		if errors.Is(err, errOceanBaseAuditDisabled) {
+			signal.Reason = "OceanBase 租户或节点关闭了 SQL 审计"
+		}
 		report.Signals = append(report.Signals, signal)
 	}
-	detail.Requests, err = readOceanBaseRequests(ctx, tx, detail.TenantID, user)
+	read("oceanbaseCluster", "oceanbase.GV$OB_PARAMETERS", clusterErr)
+	if auditNodes > enabledAuditNodes {
+		err = errOceanBaseAuditDisabled
+	} else {
+		detail.Requests, err = readOceanBaseRequests(ctx, tx, detail.TenantID, user)
+	}
 	read("oceanbaseRequests", "oceanbase.GV$OB_SQL_AUDIT", err)
 	detail.Sessions, err = readOceanBaseSessions(ctx, tx, detail.Tenant, user)
 	read("oceanbaseSessions", "oceanbase.GV$OB_PROCESSLIST", err)
@@ -190,17 +215,6 @@ func (OceanBaseAdapter) Collect(ctx context.Context, target Target, password str
 		detail.Nodes, detail.NodesCapped = detail.Nodes[:oceanBaseMaxUnits], true
 	}
 	read("oceanbaseNodes", "oceanbase.GV$OB_UNITS", err)
-	var parentID, cluster string
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(CASE WHEN NAME='cluster_id' THEN VALUE END),''),
-		COALESCE(MAX(CASE WHEN NAME='cluster' THEN VALUE END),'') FROM oceanbase.GV$OB_PARAMETERS WHERE NAME IN ('cluster_id','cluster')`).
-		Scan(&parentID, &cluster)
-	if err == nil && parentID == "" {
-		err = sql.ErrNoRows
-	}
-	if err == nil {
-		detail.ClusterID, detail.Cluster = parentID, cluster
-	}
-	read("oceanbaseCluster", "oceanbase.GV$OB_PARAMETERS", err)
 	return collectoradapter.Snapshot{Report: report, Metrics: map[string]any{
 		"oceanbase": detail, "version_num": report.Version, "role": report.Role,
 	}}, nil
@@ -224,6 +238,13 @@ func readOceanBaseSessions(ctx context.Context, tx *sql.Tx, tenant, user string)
 }
 
 func readOceanBaseRequests(ctx context.Context, tx *sql.Tx, tenantID int64, user string) (*OceanBaseRequests, error) {
+	var audit bool
+	if err := tx.QueryRowContext(ctx, `SELECT @@global.ob_enable_sql_audit`).Scan(&audit); err != nil {
+		return nil, err
+	}
+	if !audit {
+		return nil, errOceanBaseAuditDisabled
+	}
 	var serverMicros int64
 	if err := tx.QueryRowContext(ctx, `SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(6)) * 1000000 AS SIGNED)`).Scan(&serverMicros); err != nil {
 		return nil, err

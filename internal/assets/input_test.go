@@ -73,3 +73,19 @@ func TestAssetInputValidationAndBrowserPort(t *testing.T) {
 		}
 	}
 }
+
+func TestOceanBaseAssetRequiresBusinessTenant(t *testing.T) {
+	input := Input{Name: "OceanBase", Host: "observer.local", Port: 2881, Database: "app", Runtime: RuntimeOceanBase, SSLMode: "require"}
+	for _, username := range []string{"monitor@tenant", "monitor@tenant#cluster"} {
+		input.Username = username
+		if err := input.Validate(); err != nil {
+			t.Errorf("valid tenant login %q: %v", username, err)
+		}
+	}
+	for _, username := range []string{"monitor", "monitor@sys", "monitor@SYS#cluster", "monitor@tenant#", "monitor@tenant@cluster"} {
+		input.Username = username
+		if input.Validate() == nil {
+			t.Errorf("invalid business tenant login accepted: %q", username)
+		}
+	}
+}
