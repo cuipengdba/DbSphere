@@ -70,6 +70,14 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 
 [SQL Server 2022 接入与权限](SQL_SERVER.md)
 
+## Oracle Database 19c
+
+| 兼容项 | 首次交付 | 采集范围 | 实库验收范围 |
+| --- | --- | --- | --- |
+| Oracle Database 19c 自托管单实例 | v4.12.0 | TCPS 证书链和主机名校验。只读采集实例与 PDB 身份、会话等待、事务锁阻塞、永久表空间及文件 I/O。 | Oracle Autonomous Database Free `26.9.4.2` Linux amd64 自托管测试容器，数据库版本 `19.33.0.1.0`。覆盖首采、证书名称错误拒绝、视图权限收回和恢复、真实阻塞和解除及 Chromium 证据回链。 |
+
+按目标 PDB 服务分别登记资产，使用目标容器内的专用监控账号。实库首采覆盖永久表空间读数。表空间告警阈值和恢复回链通过 PostgreSQL 18 监控库中的采样夹具验证。Oracle 实库验收使用自托管镜像，其他 Edition、RAC、Data Guard 和云端部署需要单独验收。 [Oracle 接入与权限](ORACLE.md) · [Oracle 验收介质](https://github.com/oracle/adb-free/releases/tag/26.9.4.2)
+
 ## MySQL 8.4 LTS
 
 读取 InnoDB 缓冲池、等待和事务、SQL 指纹和原生复制通道及工作线程，支持文件慢日志。Linux x86_64 验收使用 MySQL Community Server 8.4.13，普通实例和两节点异步复制均保留原始与恢复证据。 [接入与权限](MYSQL_PREVIEW.md)

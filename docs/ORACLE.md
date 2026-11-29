@@ -2,7 +2,7 @@
 
 在「资产与实例 → 纳管实例」选择 Oracle Database 19c，填写证书匹配的主机名、TCPS 监听端口、目标容器的 Oracle 服务名称和专用登录。表单默认端口为 `2484`。用各 PDB 的服务和登录分别建立资产，可在资产页核对数据库、实例、容器名和容器 ID。
 
-DbSphere 校验服务端证书链和主机名。使用私有 CA 时，在 Compose 或 systemd 环境文件配置 `DBSPHERE_ORACLE_CA_PEM_BASE64`，值为 PEM CA 链的单行 Base64 编码。实例监听需允许直接建立 TCPS 会话。该接入模式要求 TLS 1.2 或更高版本和单一端点。
+DbSphere 校验服务端证书链和主机名。使用私有 CA 时，在 Compose 或 systemd 环境文件配置 `DBSPHERE_ORACLE_CA_PEM_BASE64`，值为 PEM CA 链的单行 Base64 编码。实例监听需允许直接建立 TCPS 会话。该接入模式要求 TLS 1.2 或更高版本和单一端点。证书需包含与资产主机名匹配的 SAN。使用容器时，以实际 TCPS 监听与端口映射为准。
 
 在目标容器中为专用监控用户配置下列只读授权。DbSphere 在只读事务中执行固定查询，采样记录会话实际连接的容器和可见范围。
 

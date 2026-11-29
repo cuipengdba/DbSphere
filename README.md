@@ -2,11 +2,11 @@
 
 **全域数据库智能运维管理平台**
 
-[![当前正式版 v4.11.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
+[![当前正式版 v4.12.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
 
 DbSphere 是面向数据库、缓存和 Kubernetes 控制面的开源运维工作台。在浏览器中查看各引擎和 Linux 指标，从异常图表进入问题事件，沿同一个事件 ID 查到根因候选、原始证据和恢复记录。
 
-**[快速开始](docs/QUICK_START.md)** · [下载 v4.11.0 一键离线包](https://github.com/cuipengdba/DbSphere/releases/tag/v4.11.0) · [部署手册](docs/OFFLINE_DEPLOYMENT.md) · [支持矩阵](#支持矩阵) · [试点验收](docs/PILOT_ACCEPTANCE.md) · [企业自托管](docs/ENTERPRISE_SUBSCRIPTION.md) · [版本说明](docs/RELEASE_NOTES_V4.11.0.md) · [4.x 路线图](docs/ROADMAP_V4.0_V4.20.md)
+**[快速开始](docs/QUICK_START.md)** · [下载 v4.12.0 一键离线包](https://github.com/cuipengdba/DbSphere/releases/tag/v4.12.0) · [部署手册](docs/OFFLINE_DEPLOYMENT.md) · [支持矩阵](#支持矩阵) · [试点验收](docs/PILOT_ACCEPTANCE.md) · [企业自托管](docs/ENTERPRISE_SUBSCRIPTION.md) · [版本说明](docs/RELEASE_NOTES_V4.12.0.md) · [4.x 路线图](docs/ROADMAP_V4.0_V4.20.md)
 
 ## 支持矩阵
 
@@ -18,6 +18,7 @@ DbSphere 是面向数据库、缓存和 Kubernetes 控制面的开源运维工�
 | MariaDB | 11.4 LTS · v4.10.0 新增 | 连接、InnoDB、SQL 指纹及两节点异步复制。实测 11.4.14。 |
 | GreatSQL | 8.0 社区版 · v4.10.0 新增 | 连接、InnoDB、SQL 指纹、MGR 成员状态和角色。实测 8.0.32-27。 |
 | SQL Server | 2022 自托管单实例 · v4.11.0 新增 | TLS、会话等待与阻塞、事务日志空间和文件 I/O。实测 Developer CU28 `16.0.4325.4`。 |
+| [Oracle Database](docs/ORACLE.md) | 19c 自托管 Linux 单实例 · v4.12.0 新增 | TCPS、PDB 身份、事务锁阻塞、永久表空间及文件 I/O。实测 Oracle Autonomous Database Free 的 19c `19.33.0.1.0`。 |
 | MySQL 日志持续接入 | 8.4 LTS · v3.15.0 新增 | MySQL 8.4.13 实测 FILE 慢日志增量接入、轮转和原事件回链。 |
 | MySQL 写入口只读探测 | 8.4 LTS · v3.16.0 新增 | MySQL 8.4.13 双节点实测入口后端 UUID、只读副本误路由、复制追平与原事件恢复。 |
 | 数据库变更治理 | v4.5.0 · PostgreSQL、MySQL 8.4 | 变更窗口、独立审批、ITSM 回执及原事件复核。 |
