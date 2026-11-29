@@ -178,6 +178,10 @@ func fallbackEvidenceReview(sources []ai.ReviewSource) ai.EvidenceReview {
 			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "副本报告复制线程异常或超过配置的延迟。核对原始采样中的线程状态、延迟设置与恢复样本。", EvidenceIDs: []string{item.ID}})
 		case greatSQLGroup:
 			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "组视图报告成员异常或缺席。核对同组其他成员的观测与重新入组证据。", EvidenceIDs: []string{item.ID}})
+		case oracleLockGroup:
+			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "会话采样记录了事务锁阻塞。核对阻塞方、等待方和事务提交路径，再用恢复采样确认阻塞解除。", EvidenceIDs: []string{item.ID}})
+		case oracleCapacityGroup:
+			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "表空间采样达到使用率阈值。核对容器、表空间增长、自动扩展上限和底层存储余量。", EvidenceIDs: []string{item.ID}})
 		}
 		if len(result.Claims) != 0 {
 			first = item
