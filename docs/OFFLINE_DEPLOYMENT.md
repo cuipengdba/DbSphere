@@ -17,18 +17,19 @@
 
 v4.10.0 的 GitHub Release 提供 `SHA256SUMS`、二进制 Ed25519 签名 `SHA256SUMS.sig`、发布公钥和预检脚本。把清单、签名及包的 `.sha256` 放在安装包目录。目标机需要支持 Ed25519 `pkeyutl -rawin` 的 OpenSSL 3。发布公钥从可信渠道取得，也可从已核对来源的仓库副本获取。发布公钥的 SHA-256 指纹按 DER 格式计算。 [发布公钥](DBSPHERE-RELEASE-PUBLIC-KEY.pem)
 
-```text
-71725ca157d4974c6ead38e7b6f056c4c2088a3d42ed424d091c657c8fabee05
-```
+| 签名适用版本 | 发布公钥 | DER 格式的 SHA-256 指纹 |
+| --- | --- | --- |
+| v4.10.0 起 | [当前发布公钥](DBSPHERE-RELEASE-PUBLIC-KEY.pem) | `4563a67361fb456c6a48e51ff5a8ea90473ab631e8212e06176a8c9e04139a74` |
+| v4.9.0 | [历史发布公钥](DBSPHERE-RELEASE-PUBLIC-KEY-V4.9.0.pem) | `71725ca157d4974c6ead38e7b6f056c4c2088a3d42ed424d091c657c8fabee05` |
 
-先在安装包目录核对公钥指纹和签名，再核对选择的安装包摘要。环境变量填写可信公钥的绝对路径，后续安装、升级和维护命令沿用它。标准包以 amd64 为例。安装其他架构或包型时将 `bundle` 改成对应的文件名。
+先在安装包目录核对公钥指纹和签名，再核对选择的安装包摘要。从 v4.9.0 升级时，先从可信渠道获取 v4.10.0 公钥并核对新指纹，再将 `DBSPHERE_RELEASE_VERIFY_KEY` 指向新公钥。需要回退到 v4.9.0 时，使用历史公钥验证该版本的安装包。以下命令以 v4.10.0 amd64 标准包为例。
 
 ```bash
 set -e
 bundle=DbSphere-go-offline-4.10.0-linux-amd64.run
 export DBSPHERE_RELEASE_VERIFY_KEY=/absolute/DBSPHERE-RELEASE-PUBLIC-KEY.pem
 fingerprint=$(openssl pkey -pubin -in "$DBSPHERE_RELEASE_VERIFY_KEY" -outform DER | sha256sum)
-test "${fingerprint%% *}" = 71725ca157d4974c6ead38e7b6f056c4c2088a3d42ed424d091c657c8fabee05
+test "${fingerprint%% *}" = 4563a67361fb456c6a48e51ff5a8ea90473ab631e8212e06176a8c9e04139a74
 openssl pkeyutl -verify -pubin -inkey "$DBSPHERE_RELEASE_VERIFY_KEY" \
   -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
 digest=$(awk -v name="$bundle" 'NF==2 && $2==name {print $1}' SHA256SUMS)
