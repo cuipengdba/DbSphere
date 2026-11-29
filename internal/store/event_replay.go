@@ -163,6 +163,9 @@ func incidentReplay(event *eventRecord, samples map[string]sampleObservation, ca
 			point.Layer = "mariadb"
 		} else if point.Source == "go_greatsql_collector" {
 			point.Layer = "greatsql"
+		} else if item.Kind == sqlServerLockGroup || point.Source == "go_sqlserver_collector" ||
+			(event.Kind == sqlServerLockGroup && item.Kind == "collection_recovered") {
+			point.Layer = "sqlserver"
 		} else if item.Kind == mysqlLockGroup || point.Source == "go_mysql_collector" ||
 			(event.Kind == mysqlLockGroup && item.Kind == "collection_recovered") {
 			point.Layer = "mysql"
@@ -200,7 +203,7 @@ func incidentReplay(event *eventRecord, samples map[string]sampleObservation, ca
 			kind = "collection_error"
 		}
 		switch kind {
-		case "collection_error", "alert_firing", "alert_unsuppressed", mysqlLockGroup, dm8LockGroup, kingbaseLockGroup, openGaussLockGroup,
+		case "collection_error", "alert_firing", "alert_unsuppressed", mysqlLockGroup, sqlServerLockGroup, dm8LockGroup, kingbaseLockGroup, openGaussLockGroup,
 			redisEvictionGroup, redisSentinelGroup, redisSlotsGroup, etcdLeaderGroup, etcdHealthGroup, etcdDiskGroup, "risk_forecast":
 			point.Stage = "detection"
 			if detection == nil || (detection.SampleID == "" && point.SampleID != "") {

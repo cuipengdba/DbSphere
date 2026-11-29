@@ -62,6 +62,14 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 
 [接入权限与指标口径](MYSQL_FAMILY.md)
 
+## SQL Server 2022
+
+| 兼容项 | 首次交付 | 采集范围 | 实库验收范围 |
+| --- | --- | --- | --- |
+| SQL Server 2022 自托管单实例 | v4.11.0 | TLS 身份、实例版本、会话请求与阻塞、事务日志空间及文件 I/O。 | Developer Edition CU28 `16.0.4325.4`，Ubuntu 22.04 Linux amd64 容器。覆盖 TLS 主机名校验、权限收回和恢复、事务阻塞与解除及 Chromium 证据回查。 |
+
+[SQL Server 2022 接入与权限](SQL_SERVER.md)
+
 ## MySQL 8.4 LTS
 
 读取 InnoDB 缓冲池、等待和事务、SQL 指纹和原生复制通道及工作线程，支持文件慢日志。Linux x86_64 验收使用 MySQL Community Server 8.4.13，普通实例和两节点异步复制均保留原始与恢复证据。 [接入与权限](MYSQL_PREVIEW.md)

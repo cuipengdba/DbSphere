@@ -388,6 +388,23 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 			}
 			continue
 		}
+		if item.Kind == sqlServerLockGroup {
+			var payload map[string]any
+			if json.Unmarshal(item.Payload, &payload) == nil && len(list(payload["waits"])) > 0 {
+				wait := object(list(payload["waits"])[0])
+				title := "SQL Server 报告事务锁阻塞"
+				if holder, waiter := number(wait["blockingSessionId"]), number(wait["sessionId"]); holder > 0 && waiter > 0 {
+					title = fmt.Sprintf("SQL Server 会话 %.0f 阻塞会话 %.0f", holder, waiter)
+				}
+				supports := []string{item.ID}
+				if id := stringValue(payload["sampleId"]); id != "" {
+					supports = append(supports, "sample:"+id)
+				}
+				addCandidate("sqlserver_transaction_lock", title, "high", supports,
+					[]string{"核对阻塞会话的事务边界和提交路径"}, "动态管理视图确认采样时刻的阻塞关系。", nil, item.ObservedAt, nil)
+			}
+			continue
+		}
 		if item.Kind == mysqlLockGroup {
 			var payload map[string]any
 			if json.Unmarshal(item.Payload, &payload) == nil && len(list(payload["waits"])) > 0 {

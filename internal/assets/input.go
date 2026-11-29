@@ -21,6 +21,7 @@ var poolerHostPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 const RuntimeMySQL = "mysql"
 const RuntimeMariaDB = "mariadb"
 const RuntimeGreatSQL = "greatsql"
+const RuntimeSQLServer = "sqlserver"
 const RuntimeDM8 = "dm8"
 const RuntimeKingbase = "kingbase"
 const RuntimeOpenGauss = "opengauss"
@@ -37,7 +38,7 @@ func IsMySQLFamily(runtime string) bool {
 
 func IsSupportedRuntime(runtime string) bool {
 	return IsPostgreSQLRuntime(runtime) || IsMySQLFamily(runtime) || runtime == RuntimeDM8 ||
-		runtime == RuntimeKingbase || runtime == RuntimeOpenGauss || runtime == RuntimeRedis || runtime == RuntimeEtcd
+		runtime == RuntimeKingbase || runtime == RuntimeOpenGauss || runtime == RuntimeRedis || runtime == RuntimeEtcd || runtime == RuntimeSQLServer
 }
 
 type OptionalPort int
@@ -123,6 +124,9 @@ func (a Input) Validate() error {
 	if !IsSupportedRuntime(a.Runtime) {
 		return errors.New("invalid runtime")
 	}
+	if a.Runtime == RuntimeSQLServer && a.SSLMode != "require" {
+		return errors.New("SQL Server requires verified TLS")
+	}
 	nativeResources := a.Runtime == RuntimeDM8 || a.Runtime == RuntimeKingbase || IsMySQLFamily(a.Runtime)
 	if a.Runtime == RuntimeDM8 && a.SSLMode != "disable" {
 		return errors.New("DM8 uses an HTTPS probe with a local database connection")
@@ -152,7 +156,7 @@ func (a Input) Validate() error {
 	if a.Runtime == "k8s" && (a.K8sCluster == "" || a.Namespace == "") {
 		return errors.New("Kubernetes cluster and namespace are required")
 	}
-	linuxExporter := a.Runtime == "linux" || nativeResources || a.Runtime == RuntimeOpenGauss || a.Runtime == RuntimeRedis || a.Runtime == RuntimeEtcd
+	linuxExporter := a.Runtime == "linux" || nativeResources || a.Runtime == RuntimeOpenGauss || a.Runtime == RuntimeRedis || a.Runtime == RuntimeEtcd || a.Runtime == RuntimeSQLServer
 	if a.LinuxExporterPort != 0 && (!linuxExporter || !shortHostPattern.MatchString(a.LinuxHost) ||
 		int(a.LinuxExporterPort) < 1 || int(a.LinuxExporterPort) > 65535) {
 		return errors.New("invalid Linux exporter endpoint")

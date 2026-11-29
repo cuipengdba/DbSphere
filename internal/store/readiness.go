@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/cuipengdba/dbsphere/internal/assets"
 )
 
 type readinessSample struct {
@@ -102,7 +104,7 @@ func summarizeReadiness(checks []readinessCheck) string {
 func describeReadiness(sample readinessSample, runtime string) []readinessCheck {
 	metrics := sample.Metrics
 	pgStatus := stringValue(object(metrics["collector"])["pgStatus"])
-	if pgStatus == "" && (runtime == "mysql" || runtime == "mariadb" || runtime == "greatsql" || runtime == "kingbase" || runtime == "opengauss" || runtime == "dm8" || runtime == "redis" || runtime == "etcd") {
+	if pgStatus == "" && !assets.IsPostgreSQLRuntime(runtime) && assets.IsSupportedRuntime(runtime) {
 		pgStatus = stringValue(object(metrics["collector"])[runtime+"Status"])
 	}
 	if pgStatus == "" && sample.Status == "ok" {
@@ -160,7 +162,7 @@ func describeReadiness(sample readinessSample, runtime string) []readinessCheck 
 		switch signal["key"] {
 		case "activeWaits", "activityQueryID", "instanceIO", "checkpoints", "wal", "replicationLinks", "walReceiver",
 			"logicalPublications", "logicalSubscriptions", "logicalApplyProgress", "logicalSubscriptionErrors", "sqlPerformance",
-			"connections", "lockWaits", "replication", "sessions", "databaseSize", "topSql",
+			"connections", "lockWaits", "replication", "sessions", "databaseSize", "topSql", "requests", "logSpace", "fileIO",
 			"server", "redisCounters", "slowCommands", "slots", "shards", "sentinel",
 			"etcdHealth", "etcdRaft", "etcdMembers", "etcdMetrics", "etcdAPIServer":
 			switch signal["status"] {
