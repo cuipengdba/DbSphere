@@ -15,6 +15,7 @@ import (
 var hostPattern = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,255}$`)
 var shortHostPattern = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,150}$`)
 var poolerHostPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
+var oracleServicePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 
 // RuntimeMySQL reserves a separate collection route for this preview. Older
 // DbSphere versions skip these assets when they run against the same store.
@@ -22,6 +23,7 @@ const RuntimeMySQL = "mysql"
 const RuntimeMariaDB = "mariadb"
 const RuntimeGreatSQL = "greatsql"
 const RuntimeSQLServer = "sqlserver"
+const RuntimeOracle = "oracle"
 const RuntimeDM8 = "dm8"
 const RuntimeKingbase = "kingbase"
 const RuntimeOpenGauss = "opengauss"
@@ -38,8 +40,10 @@ func IsMySQLFamily(runtime string) bool {
 
 func IsSupportedRuntime(runtime string) bool {
 	return IsPostgreSQLRuntime(runtime) || IsMySQLFamily(runtime) || runtime == RuntimeDM8 ||
-		runtime == RuntimeKingbase || runtime == RuntimeOpenGauss || runtime == RuntimeRedis || runtime == RuntimeEtcd || runtime == RuntimeSQLServer
+		runtime == RuntimeKingbase || runtime == RuntimeOpenGauss || runtime == RuntimeRedis || runtime == RuntimeEtcd || runtime == RuntimeSQLServer || runtime == RuntimeOracle
 }
+
+func ValidOracleService(service string) bool { return oracleServicePattern.MatchString(service) }
 
 type OptionalPort int
 
@@ -127,6 +131,9 @@ func (a Input) Validate() error {
 	if a.Runtime == RuntimeSQLServer && a.SSLMode != "require" {
 		return errors.New("SQL Server requires verified TLS")
 	}
+	if a.Runtime == RuntimeOracle && (a.SSLMode != "require" || !ValidOracleService(a.Database)) {
+		return errors.New("Oracle requires a service name and verified TLS")
+	}
 	nativeResources := a.Runtime == RuntimeDM8 || a.Runtime == RuntimeKingbase || IsMySQLFamily(a.Runtime)
 	if a.Runtime == RuntimeDM8 && a.SSLMode != "disable" {
 		return errors.New("DM8 uses an HTTPS probe with a local database connection")
@@ -156,7 +163,7 @@ func (a Input) Validate() error {
 	if a.Runtime == "k8s" && (a.K8sCluster == "" || a.Namespace == "") {
 		return errors.New("Kubernetes cluster and namespace are required")
 	}
-	linuxExporter := a.Runtime == "linux" || nativeResources || a.Runtime == RuntimeOpenGauss || a.Runtime == RuntimeRedis || a.Runtime == RuntimeEtcd || a.Runtime == RuntimeSQLServer
+	linuxExporter := a.Runtime == "linux" || nativeResources || a.Runtime == RuntimeOpenGauss || a.Runtime == RuntimeRedis || a.Runtime == RuntimeEtcd || a.Runtime == RuntimeSQLServer || a.Runtime == RuntimeOracle
 	if a.LinuxExporterPort != 0 && (!linuxExporter || !shortHostPattern.MatchString(a.LinuxHost) ||
 		int(a.LinuxExporterPort) < 1 || int(a.LinuxExporterPort) > 65535) {
 		return errors.New("invalid Linux exporter endpoint")

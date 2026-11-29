@@ -27,6 +27,8 @@ var reviewSourceKinds = []string{
 	"kingbase_lock_wait",
 	openGaussLockGroup,
 	sqlServerLockGroup,
+	oracleLockGroup,
+	oracleCapacityGroup,
 	"redis_eviction",
 	"redis_sentinel_failover",
 	"redis_slots_unhealthy",

@@ -388,20 +388,36 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 			}
 			continue
 		}
-		if item.Kind == sqlServerLockGroup {
+		if item.Kind == sqlServerLockGroup || item.Kind == oracleLockGroup {
+			engine, code, observation := "SQL Server", "sqlserver_transaction_lock", "动态管理视图确认采样时刻的阻塞关系。"
+			if item.Kind == oracleLockGroup {
+				engine, code, observation = "Oracle", "oracle_transaction_lock", "V$SESSION 返回采样时刻的事务锁等待与阻塞会话。"
+			}
 			var payload map[string]any
 			if json.Unmarshal(item.Payload, &payload) == nil && len(list(payload["waits"])) > 0 {
 				wait := object(list(payload["waits"])[0])
-				title := "SQL Server 报告事务锁阻塞"
+				title := engine + " 报告事务锁阻塞"
 				if holder, waiter := number(wait["blockingSessionId"]), number(wait["sessionId"]); holder > 0 && waiter > 0 {
-					title = fmt.Sprintf("SQL Server 会话 %.0f 阻塞会话 %.0f", holder, waiter)
+					title = fmt.Sprintf("%s 会话 %.0f 阻塞会话 %.0f", engine, holder, waiter)
 				}
 				supports := []string{item.ID}
 				if id := stringValue(payload["sampleId"]); id != "" {
 					supports = append(supports, "sample:"+id)
 				}
-				addCandidate("sqlserver_transaction_lock", title, "high", supports,
-					[]string{"核对阻塞会话的事务边界和提交路径"}, "动态管理视图确认采样时刻的阻塞关系。", nil, item.ObservedAt, nil)
+				addCandidate(code, title, "high", supports,
+					[]string{"核对阻塞会话的事务边界和提交路径"}, observation, nil, item.ObservedAt, nil)
+			}
+			continue
+		}
+		if item.Kind == oracleCapacityGroup {
+			var payload map[string]any
+			if json.Unmarshal(item.Payload, &payload) == nil && len(list(payload["tablespaces"])) > 0 {
+				supports := []string{item.ID}
+				if id := stringValue(payload["sampleId"]); id != "" {
+					supports = append(supports, "sample:"+id)
+				}
+				addCandidate("oracle_tablespace_usage", "Oracle 表空间使用率达到告警阈值", "high", supports,
+					[]string{"核对表空间增长、自动扩展上限与底层存储余量"}, "容量统计来自触发样本。", nil, item.ObservedAt, nil)
 			}
 			continue
 		}

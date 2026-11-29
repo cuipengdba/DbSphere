@@ -162,7 +162,7 @@ func describeReadiness(sample readinessSample, runtime string) []readinessCheck 
 		switch signal["key"] {
 		case "activeWaits", "activityQueryID", "instanceIO", "checkpoints", "wal", "replicationLinks", "walReceiver",
 			"logicalPublications", "logicalSubscriptions", "logicalApplyProgress", "logicalSubscriptionErrors", "sqlPerformance",
-			"connections", "lockWaits", "replication", "sessions", "databaseSize", "topSql", "requests", "logSpace", "fileIO",
+			"connections", "lockWaits", "replication", "sessions", "databaseSize", "topSql", "requests", "logSpace", "fileIO", "tablespaces",
 			"server", "redisCounters", "slowCommands", "slots", "shards", "sentinel",
 			"etcdHealth", "etcdRaft", "etcdMembers", "etcdMetrics", "etcdAPIServer":
 			switch signal["status"] {
