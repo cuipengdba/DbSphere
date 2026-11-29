@@ -409,6 +409,18 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 			}
 			continue
 		}
+		if item.Kind == oceanBaseLatencyGroup {
+			var payload map[string]any
+			if json.Unmarshal(item.Payload, &payload) == nil && number(payload["slow"]) > 0 {
+				supports := []string{item.ID}
+				if id := stringValue(payload["sampleId"]); id != "" {
+					supports = append(supports, "sample:"+id)
+				}
+				addCandidate("oceanbase_tenant_slow_requests", "OceanBase 租户请求延迟达到阈值", "high", supports,
+					[]string{"核对慢请求 SQL 指纹、节点及租户等待指标"}, "SQL 审计确认租户内的慢请求。同期节点指标可用于复核。", nil, item.ObservedAt, nil)
+			}
+			continue
+		}
 		if item.Kind == oracleCapacityGroup {
 			var payload map[string]any
 			if json.Unmarshal(item.Payload, &payload) == nil && len(list(payload["tablespaces"])) > 0 {

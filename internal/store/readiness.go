@@ -164,6 +164,7 @@ func describeReadiness(sample readinessSample, runtime string) []readinessCheck 
 			"logicalPublications", "logicalSubscriptions", "logicalApplyProgress", "logicalSubscriptionErrors", "sqlPerformance",
 			"connections", "lockWaits", "replication", "sessions", "databaseSize", "topSql", "requests", "logSpace", "fileIO", "tablespaces",
 			"server", "redisCounters", "slowCommands", "slots", "shards", "sentinel",
+			"oceanbaseRequests", "oceanbaseSessions", "oceanbaseCapacity", "oceanbaseNodes", "oceanbaseCluster",
 			"etcdHealth", "etcdRaft", "etcdMembers", "etcdMetrics", "etcdAPIServer":
 			switch signal["status"] {
 			case "ok", "inactive":

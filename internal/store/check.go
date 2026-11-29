@@ -36,7 +36,7 @@ func (s *Postgres) DueAssetIDs(ctx context.Context, interval time.Duration, limi
 		return nil, fmt.Errorf("invalid Go collection schedule")
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id::text FROM assets
-		WHERE runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','oracle','dm8','kingbase','opengauss','redis','etcd')
+		WHERE runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','dm8','kingbase','opengauss','redis','etcd')
 		AND remote_site=''
 		AND (last_sample_at IS NULL OR last_sample_at <= now() - make_interval(secs=>$1))
 		ORDER BY last_sample_at NULLS FIRST,id LIMIT $2`, int(interval.Seconds()), limit)
@@ -216,6 +216,9 @@ func (s *Postgres) checkAsset(ctx context.Context, id string, key []byte, lease 
 	}
 	if runtime == assets.RuntimeOracle {
 		return s.checkOracle(ctx, id, target, password, lease, interval, nativeInfraTarget{host: linuxHost, exporterPort: exporterPort})
+	}
+	if runtime == assets.RuntimeOceanBase {
+		return s.checkOceanBase(ctx, id, target, password, lease, interval, nativeInfraTarget{host: linuxHost, exporterPort: exporterPort})
 	}
 	if runtime == assets.RuntimeOpenGauss {
 		return s.checkOpenGauss(ctx, id, target, password, lease, interval, nativeInfraTarget{host: linuxHost, exporterPort: exporterPort})
@@ -486,6 +489,8 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 		label, source = "SQL Server", "go_sqlserver_collector"
 	} else if runtime == assets.RuntimeOracle {
 		label, source = "Oracle", "go_oracle_collector"
+	} else if runtime == assets.RuntimeOceanBase {
+		label, source = "OceanBase", "go_oceanbase_collector"
 	} else if runtime == assets.RuntimeDM8 {
 		label, source = "达梦 DM8", "go_dm8_collector"
 	} else if runtime == assets.RuntimeKingbase {
@@ -744,6 +749,12 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 		if status == "ok" {
 			if err := recordOracleEvents(ctx, tx, id, sampleID, metrics, now); err != nil {
 				return CheckResult{}, fmt.Errorf("record Oracle events: %w", err)
+			}
+		}
+	} else if runtime == assets.RuntimeOceanBase {
+		if status == "ok" {
+			if err := recordOceanBaseEvents(ctx, tx, id, sampleID, metrics, now); err != nil {
+				return CheckResult{}, fmt.Errorf("record OceanBase events: %w", err)
 			}
 		}
 	} else if runtime == assets.RuntimeDM8 {

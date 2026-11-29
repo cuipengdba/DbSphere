@@ -201,7 +201,15 @@ func importAssetRows(ctx context.Context, tx pgx.Tx, declarations []assets.Decla
 }
 
 func importEndpoint(input assets.Input) string {
-	return fmt.Sprintf("%s:%d/%s", strings.ToLower(input.Host), input.Port, input.Database)
+	endpoint := fmt.Sprintf("%s:%d/%s", strings.ToLower(input.Host), input.Port, input.Database)
+	if input.Runtime == assets.RuntimeOceanBase {
+		_, tenant, cluster, _ := assets.OceanBaseLogin(input.Username)
+		endpoint += "@" + strings.ToLower(tenant)
+		if cluster != "" {
+			endpoint += "#" + strings.ToLower(cluster)
+		}
+	}
+	return endpoint
 }
 
 func importEngine(runtime string) string {
@@ -382,7 +390,7 @@ func (s *Postgres) ExportAssets(ctx context.Context, after string) (any, error) 
 	if after != "" && !evidenceUUID.MatchString(after) {
 		return nil, assets.ErrInvalidImport
 	}
-	values, err := s.queryJSON(ctx, "SELECT "+assetJSON+" FROM assets WHERE runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','oracle','dm8','kingbase','opengauss','redis','etcd') AND ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 101", nullable(after))
+	values, err := s.queryJSON(ctx, "SELECT "+assetJSON+" FROM assets WHERE runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','dm8','kingbase','opengauss','redis','etcd') AND ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 101", nullable(after))
 	if err != nil {
 		return nil, err
 	}
