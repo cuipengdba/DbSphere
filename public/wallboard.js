@@ -21,7 +21,7 @@
     ['PgBouncer 排队', '关联连接池 · 客户端', [['poolWaiting', '排队']]],
     ['容器文件缓存', '数据库容器 · MiB', [['activeFile', 'Active file'], ['inactiveFile', 'Inactive file']]]
   ];
-  const engineLabels = {postgres:'PostgreSQL', mysql:'MySQL', mariadb:'MariaDB', greatsql:'GreatSQL', sqlserver:'SQL Server', oracle:'Oracle', oceanbase:'OceanBase', tidb:'TiDB', mongodb:'MongoDB', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'};
+  const engineLabels = {postgres:'PostgreSQL', mysql:'MySQL', mariadb:'MariaDB', greatsql:'GreatSQL', sqlserver:'SQL Server', oracle:'Oracle', oceanbase:'OceanBase', tidb:'TiDB', mongodb:'MongoDB', clickhouse:'ClickHouse', doris:'Apache Doris', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'};
   const nativeCharts = {
     mysql: [
       ['客户端连接', '连接状态 · 个', [['mysqlClients','连接'],['mysqlRunning','活动']]],
@@ -547,7 +547,7 @@
           button.dataset.state = asset.unavailable ? 'error' : asset.freshness;
           button.setAttribute('aria-pressed', String(asset.id === selection.asset));
           const name = node('strong', '', asset.name);
-          const role = roles[asset.role] || ({mysql:'MySQL', mariadb:'MariaDB', greatsql:'GreatSQL', sqlserver:'SQL Server', oracle:'Oracle', oceanbase:'OceanBase', tidb:'TiDB', mongodb:'MongoDB', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'}[asset.engine] || '数据库');
+          const role = roles[asset.role] || ({mysql:'MySQL', mariadb:'MariaDB', greatsql:'GreatSQL', sqlserver:'SQL Server', oracle:'Oracle', oceanbase:'OceanBase', tidb:'TiDB', mongodb:'MongoDB', clickhouse:'ClickHouse', doris:'Apache Doris', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'}[asset.engine] || '数据库');
           const availability = asset.unavailable ? '故障' : statuses[asset.freshness] || '缺采';
           const connection = finite(asset.connections) && asset.maxConnections > 0
             ? '连接 ' + asset.connections + '/' + asset.maxConnections : '连接缺采';

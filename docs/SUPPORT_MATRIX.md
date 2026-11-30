@@ -103,6 +103,17 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 
 [接入权限与诊断口径](MONGODB.md)
 
+## ClickHouse 26.8 与 Apache Doris 3.x
+
+| 兼容项 | 首次交付 | 采集范围 |
+| --- | --- | --- |
+| ClickHouse 26.8 LTS 单节点 | v4.16.0 | HTTP 接入、节点身份、磁盘、片段、合并和去重的查询日志。 |
+| ClickHouse 26.8 LTS 一分片双副本 | v4.16.0 | 节点、分片、副本及复制队列，附积压和恢复采样。 |
+| Apache Doris 3.x FE 指标端点 | v4.16.0 | 连接、查询、延迟分位及端点可达性。 |
+| Apache Doris 3.x BE 指标端点 | v4.16.0 | BE 指标、存储路径容量和端点可达性。 |
+
+[接入权限与诊断口径](ANALYTICS_ENGINES.md)
+
 ## MySQL 8.4 LTS
 
 读取 InnoDB 缓冲池、等待和事务、SQL 指纹和原生复制通道及工作线程，支持文件慢日志。Linux x86_64 验收使用 MySQL Community Server 8.4.13，普通实例和两节点异步复制均保留原始与恢复证据。 [接入与权限](MYSQL_PREVIEW.md)

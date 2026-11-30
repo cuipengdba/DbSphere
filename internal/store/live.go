@@ -19,7 +19,7 @@ type LiveScope struct {
 
 func IsLiveEngine(engine string) bool {
 	switch engine {
-	case "postgres", "mysql", "mariadb", "greatsql", "sqlserver", "oracle", "oceanbase", "tidb", "mongodb", "dm8", "kingbase", "opengauss", "redis", "etcd":
+	case "postgres", "mysql", "mariadb", "greatsql", "sqlserver", "oracle", "oceanbase", "tidb", "mongodb", "clickhouse", "doris", "dm8", "kingbase", "opengauss", "redis", "etcd":
 		return true
 	default:
 		return false
@@ -64,7 +64,7 @@ func (s *Postgres) addUnassignedWallHosts(snapshot json.RawMessage) (json.RawMes
 
 const liveObservationSQL = `WITH visible AS MATERIALIZED (
 	SELECT a.id,a.name,a.cluster_name,a.runtime,a.environment,a.organization_id,o.name AS organization_name,
-		CASE WHEN a.runtime IN ('mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','dm8','kingbase','opengauss','redis','etcd') THEN a.runtime ELSE 'postgres' END AS engine,
+		CASE WHEN a.runtime IN ('mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','dm8','kingbase','opengauss','redis','etcd') THEN a.runtime ELSE 'postgres' END AS engine,
 		a.role,a.k8s_cluster,a.k8s_namespace,a.k8s_pod,a.k8s_node,a.last_sample_at,a.last_status,a.linux_host,a.linux_exporter_port,
 		CASE WHEN a.last_sample_at IS NULL THEN 'pending'
 			WHEN $3::int>0 AND a.last_sample_at<=now()-make_interval(secs=>$3) THEN 'stale'
@@ -127,12 +127,12 @@ const liveObservationSQL = `WITH visible AS MATERIALIZED (
 	LEFT JOIN LATERAL (SELECT
 		CASE WHEN m.sample#>>'{k8s,status}'='ok' AND nullif(m.sample#>>'{k8s,node,uid}','') IS NOT NULL
 				AND nullif(v.k8s_cluster,'') IS NOT NULL THEN 'node/' || v.k8s_cluster || '/' || (m.sample#>>'{k8s,node,uid}')
-			WHEN v.runtime IN ('linux','dm8','kingbase','opengauss','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb') AND nullif(v.linux_host,'') IS NOT NULL AND v.linux_exporter_port>0
+			WHEN v.runtime IN ('linux','dm8','kingbase','opengauss','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris') AND nullif(v.linux_host,'') IS NOT NULL AND v.linux_exporter_port>0
 				THEN 'linux/' || lower(v.linux_host) || '/' || v.linux_exporter_port
 			WHEN m.sample#>>'{containerStorage,runtime}'='docker' AND nullif(m.sample#>>'{containerStorage,node}','') IS NOT NULL
 				THEN 'docker/' || (m.sample#>>'{containerStorage,node}') END AS identity,
 		CASE WHEN nullif(m.sample#>>'{k8s,node,uid}','') IS NOT NULL THEN m.sample#>>'{k8s,node,name}'
-			WHEN v.runtime IN ('linux','dm8','kingbase','opengauss','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb') AND v.linux_exporter_port>0 THEN v.linux_host
+			WHEN v.runtime IN ('linux','dm8','kingbase','opengauss','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris') AND v.linux_exporter_port>0 THEN v.linux_host
 			WHEN m.sample#>>'{containerStorage,runtime}'='docker' THEN m.sample#>>'{containerStorage,node}' END AS name,
 		CASE WHEN nullif(m.sample#>>'{k8s,node,uid}','') IS NOT NULL THEN 'Kubernetes'
 			WHEN m.sample#>>'{containerStorage,runtime}'='docker' THEN 'Docker' ELSE 'Linux' END AS kind,

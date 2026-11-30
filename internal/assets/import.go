@@ -73,6 +73,18 @@ func ParseImport(request ImportRequest) ([]Declaration, error) {
 		}
 		if item.Port == 0 {
 			item.Port = map[string]int{RuntimeMySQL: 3306, RuntimeMariaDB: 3306, RuntimeGreatSQL: 3306, RuntimeTiDB: 4000, RuntimeRedis: 6379, RuntimeEtcd: 2379, RuntimeDM8: 5236, RuntimeKingbase: 54321, RuntimeOpenGauss: 5432, RuntimeSQLServer: 1433, RuntimeOracle: 2484, RuntimeOceanBase: 2881, RuntimeMongoDB: 27017}[item.Runtime]
+			switch item.Runtime {
+			case RuntimeClickHouse:
+				item.Port = 8123
+				if item.SSLMode != "disable" {
+					item.Port = 8443
+				}
+			case RuntimeDoris:
+				item.Port = 8030
+				if item.Database == "be" {
+					item.Port = 8040
+				}
+			}
 			if item.Port == 0 {
 				item.Port = 5432
 			}
@@ -93,6 +105,10 @@ func ParseImport(request ImportRequest) ([]Declaration, error) {
 				item.Database = "oceanbase"
 			case RuntimeMongoDB:
 				item.Database = "admin"
+			case RuntimeClickHouse:
+				item.Database = "default"
+			case RuntimeDoris:
+				item.Database = "fe"
 			case RuntimeOracle:
 				// The service name is site-specific. Validation requires it explicitly.
 			default:

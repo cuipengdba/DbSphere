@@ -409,6 +409,24 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 			}
 			continue
 		}
+		if item.Kind == clickHouseReplicasGroup || item.Kind == clickHouseCapacityGroup {
+			var payload map[string]any
+			if json.Unmarshal(item.Payload, &payload) == nil && stringValue(payload["nodeId"]) != "" {
+				supports := []string{item.ID}
+				if id := stringValue(payload["sampleId"]); id != "" {
+					supports = append(supports, "sample:"+id)
+				}
+				title := "ClickHouse 副本队列积压或成员不可见"
+				check := "核对 Keeper 状态和同一副本的队列、延迟及追平证据"
+				if item.Kind == clickHouseCapacityGroup {
+					title = "ClickHouse 磁盘可用空间达到告警阈值"
+					check = "核对磁盘空间与同期片段、后台合并和增长"
+				}
+				addCandidate(item.Kind, title, "medium", supports, []string{check},
+					"容量或复制状态来自触发节点的原始采样。", nil, item.ObservedAt, nil)
+			}
+			continue
+		}
 		if item.Kind == mongoDBElectionGroup || item.Kind == mongoDBLagGroup {
 			var payload map[string]any
 			if json.Unmarshal(item.Payload, &payload) == nil && stringValue(payload["replicaId"]) != "" {
