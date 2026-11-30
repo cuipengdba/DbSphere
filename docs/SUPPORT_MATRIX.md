@@ -94,6 +94,15 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 
 [接入权限与诊断口径](TIDB.md)
 
+## MongoDB Community 8.0
+
+| 兼容项 | 首次交付 | 采集范围 |
+| --- | --- | --- |
+| MongoDB Community 8.0 单节点 | v4.15.0 | SCRAM、TLS、连接、累计操作数和 WiredTiger 缓存。 |
+| MongoDB Community 8.0 副本集 | v4.15.0 | 以上单节点信号及副本集 ID、成员、任期、选举、应用落后和追平证据。 |
+
+[接入权限与诊断口径](MONGODB.md)
+
 ## MySQL 8.4 LTS
 
 读取 InnoDB 缓冲池、等待和事务、SQL 指纹和原生复制通道及工作线程，支持文件慢日志。Linux x86_64 验收使用 MySQL Community Server 8.4.13，普通实例和两节点异步复制均保留原始与恢复证据。 [接入与权限](MYSQL_PREVIEW.md)

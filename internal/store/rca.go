@@ -409,6 +409,24 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 			}
 			continue
 		}
+		if item.Kind == mongoDBElectionGroup || item.Kind == mongoDBLagGroup {
+			var payload map[string]any
+			if json.Unmarshal(item.Payload, &payload) == nil && stringValue(payload["replicaId"]) != "" {
+				supports := []string{item.ID}
+				if id := stringValue(payload["sampleId"]); id != "" {
+					supports = append(supports, "sample:"+id)
+				}
+				title := "MongoDB 副本集主节点不可见或切换"
+				check := "对照副本集任期、主节点和成员心跳"
+				if item.Kind == mongoDBLagGroup {
+					title = "MongoDB 副本应用时间落后"
+					check = "核对落后成员的应用进度、复制负载和追平记录"
+				}
+				addCandidate(item.Kind, title, "medium", supports, []string{check},
+					"证据来自同一成员报告的副本集状态。", nil, item.ObservedAt, nil)
+			}
+			continue
+		}
 		if item.Kind == tiDBWaitGroup {
 			var payload map[string]any
 			if json.Unmarshal(item.Payload, &payload) == nil && len(list(payload["waits"])) > 0 {

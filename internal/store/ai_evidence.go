@@ -31,6 +31,8 @@ var reviewSourceKinds = []string{
 	oracleCapacityGroup,
 	oceanBaseLatencyGroup,
 	tiDBWaitGroup,
+	mongoDBElectionGroup,
+	mongoDBLagGroup,
 	"redis_eviction",
 	"redis_sentinel_failover",
 	"redis_slots_unhealthy",
@@ -188,6 +190,10 @@ func fallbackEvidenceReview(sources []ai.ReviewSource) ai.EvidenceReview {
 			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "目标租户的请求耗时达到阈值。核对原始采样中的 SQL 指纹、节点与同期指标，再检查租户内的等待和执行计划。", EvidenceIDs: []string{item.ID}})
 		case tiDBWaitGroup:
 			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "TiDB 记录了等待和持锁事务。按等待方的 SQL 指纹核查慢查询，结合采样时间复核同期 PD 和 TiKV 指标。", EvidenceIDs: []string{item.ID}})
+		case mongoDBElectionGroup:
+			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "从同一 MongoDB 副本集核对主节点、任期和成员心跳。结合原始采样确认主节点何时重新可见。", EvidenceIDs: []string{item.ID}})
+		case mongoDBLagGroup:
+			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "与主节点的应用时间比较，定位落后的 MongoDB 成员。核对同一副本集的后续应用时间和追平采样。", EvidenceIDs: []string{item.ID}})
 		}
 		if len(result.Claims) != 0 {
 			first = item
