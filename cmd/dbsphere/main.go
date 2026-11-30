@@ -245,6 +245,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	pg.ConfigureContainerStorage(storageConfig)
+	rdsCollector, err := collector.NewRDSCollector(os.Getenv("DBSPHERE_RDS_BINDINGS"))
+	if err != nil {
+		log.Warn("RDS CloudWatch collection configuration is invalid", "error", err.Error())
+	}
+	pg.ConfigureRDS(rdsCollector)
 	pg.ConfigureRetention(cfg.SampleDays, cfg.EventDays)
 	notifyConfig, err := notify.Load()
 	if err != nil {

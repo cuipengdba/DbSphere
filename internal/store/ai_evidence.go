@@ -35,6 +35,7 @@ var reviewSourceKinds = []string{
 	mongoDBLagGroup,
 	clickHouseReplicasGroup,
 	clickHouseCapacityGroup,
+	rdsCollectionGroup,
 	"redis_eviction",
 	"redis_sentinel_failover",
 	"redis_slots_unhealthy",
@@ -71,6 +72,8 @@ var reviewNumericPaths = []struct {
 	{"replicaLagSeconds", []string{"replicaLagSeconds"}},
 	{"affectedChannels", []string{"affectedChannels"}},
 	{"affectedGroupMembers", []string{"affectedGroupMembers"}},
+	{"cloudDatabaseOffsetSeconds", []string{"offsetSeconds"}},
+	{"cloudPeriodSeconds", []string{"periodSeconds"}},
 }
 
 func reviewSignals(payload map[string]any) map[string]float64 {
@@ -200,6 +203,8 @@ func fallbackEvidenceReview(sources []ai.ReviewSource) ai.EvidenceReview {
 			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "从 ClickHouse 复制视图核对队列、延期和成员可见性。按相同节点和副本身份查看追平样本。", EvidenceIDs: []string{item.ID}})
 		case clickHouseCapacityGroup:
 			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "ClickHouse 报告至少一个磁盘剩余容量达到阈值。结合同期片段及合并采样检查容量变化。", EvidenceIDs: []string{item.ID}})
+		case rdsCollectionGroup:
+			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "CloudWatch 观测存在缺口。核对实例映射、API 权限、限频及补采，并按数据时间与数据库观测时间比较。", EvidenceIDs: []string{item.ID}})
 		}
 		if len(result.Claims) != 0 {
 			first = item

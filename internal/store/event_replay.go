@@ -181,6 +181,8 @@ func incidentReplay(event *eventRecord, samples map[string]sampleObservation, ca
 		} else if item.Kind == clickHouseReplicasGroup || item.Kind == clickHouseCapacityGroup || point.Source == "go_clickhouse_collector" ||
 			((event.Kind == clickHouseReplicasGroup || event.Kind == clickHouseCapacityGroup) && item.Kind == "collection_recovered") {
 			point.Layer = "clickhouse"
+		} else if event.Kind == rdsCollectionGroup {
+			point.Layer = "cloudwatch"
 		} else if point.Source == "go_doris_collector" {
 			point.Layer = "doris"
 		} else if item.Kind == mysqlLockGroup || point.Source == "go_mysql_collector" ||
@@ -222,7 +224,7 @@ func incidentReplay(event *eventRecord, samples map[string]sampleObservation, ca
 		switch kind {
 		case "collection_error", "alert_firing", "alert_unsuppressed", mysqlLockGroup, sqlServerLockGroup, dm8LockGroup, kingbaseLockGroup, openGaussLockGroup,
 			oracleLockGroup, oracleCapacityGroup, oceanBaseLatencyGroup, tiDBWaitGroup, mongoDBElectionGroup, mongoDBLagGroup,
-			clickHouseReplicasGroup, clickHouseCapacityGroup, redisEvictionGroup, redisSentinelGroup, redisSlotsGroup,
+			clickHouseReplicasGroup, clickHouseCapacityGroup, rdsCollectionGroup, redisEvictionGroup, redisSentinelGroup, redisSlotsGroup,
 			etcdLeaderGroup, etcdHealthGroup, etcdDiskGroup, "risk_forecast":
 			point.Stage = "detection"
 			if detection == nil || (detection.SampleID == "" && point.SampleID != "") {

@@ -631,6 +631,23 @@ func renderEventMarkdown(data eventReportData) string {
 		fmt.Fprintf(&out, "| %s | %s | %s | %s |\n", evidence.ObservedAt.UTC().Format(time.RFC3339),
 			evidence.ID, reportText(evidence.Kind), reportText(strings.Join(ids, "、")))
 	}
+	if event.Kind == rdsCollectionGroup {
+		out.WriteString("\n## CloudWatch 与数据库同期观测\n\n")
+		for _, evidence := range event.Evidence {
+			if evidence.Kind != rdsCollectionGroup && evidence.Kind != "collection_recovered" {
+				continue
+			}
+			var payload map[string]any
+			if json.Unmarshal(evidence.Payload, &payload) != nil {
+				continue
+			}
+			fmt.Fprintf(&out, "- 证据 %s · CloudWatch 状态 %s", evidence.ID, reportText(stringValue(payload["cloudStatus"])))
+			if offset, ok := numeric(payload["offsetSeconds"]); ok {
+				fmt.Fprintf(&out, " · 数据库采样与最近云侧指标点相差 %.0f 秒", offset)
+			}
+			out.WriteByte('\n')
+		}
+	}
 	for _, evidence := range event.Evidence {
 		if evidence.Kind != "log_record" {
 			continue

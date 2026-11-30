@@ -257,6 +257,8 @@ func (s *Postgres) checkAsset(ctx context.Context, id string, key []byte, lease 
 		lease.startedAt = time.Now()
 	}
 	var metrics, kube, linux, pooler, patroni, haproxy map[string]any
+	var cloud *collector.RDSSnapshot
+	var databaseAt time.Time
 	var routeProbe, readProbe collector.RouteProbe
 	var collectErr, linuxErr, poolerErr, patroniErr error
 	var poolerDone chan struct{}
@@ -266,8 +268,16 @@ func (s *Postgres) checkAsset(ctx context.Context, id string, key []byte, lease 
 		defer groupWait.Done()
 		queryStarted := time.Now()
 		metrics, collectErr = collector.PostgreSQL(ctx, target, password)
+		databaseAt = time.Now().UTC()
 		lease.recordQueryDuration(queryStarted)
 	}()
+	if runtime == "managed" && s.rdsCollector != nil {
+		groupWait.Add(1)
+		go func() {
+			defer groupWait.Done()
+			cloud = s.rdsCollector.Collect(ctx, target)
+		}()
+	}
 	if runtime == "k8s" {
 		groupWait.Add(1)
 		go func() {
@@ -336,6 +346,12 @@ func (s *Postgres) checkAsset(ctx context.Context, id string, key []byte, lease 
 	}
 	if metrics == nil {
 		metrics = map[string]any{}
+	}
+	if cloud != nil {
+		if collectErr == nil {
+			cloud.AlignDatabaseSample(databaseAt)
+		}
+		metrics["rdsCloud"] = cloud
 	}
 	pgStatus := "ok"
 	if collectErr != nil {
@@ -635,6 +651,11 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 	if remote != nil {
 		if err := remote.finish(ctx, tx, sampleID); err != nil {
 			return CheckResult{}, err
+		}
+	}
+	if cloud, ok := metrics["rdsCloud"].(*collector.RDSSnapshot); ok && runtime == "managed" {
+		if err := recordRDSCollectionEvent(ctx, tx, id, sampleID, now, cloud); err != nil {
+			return CheckResult{}, fmt.Errorf("record CloudWatch collection event: %w", err)
 		}
 	}
 	var version, role any

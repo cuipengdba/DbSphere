@@ -15,6 +15,46 @@
 | PostgreSQL 通用采集 | 支持与自建实例相同的数据库侧采集。按 PostgreSQL 版本、扩展和权限报告有效指标。 |
 | 托管接入 | 通过数据库协议识别主库、物理只读副本、TLS 和会话只读状态，保留采样证据。 |
 | AWS RDS for PostgreSQL | 适配器识别公开 RDS 域名并强制身份校验。连接成功后可报告 `rds.force_ssl` 厂商特征。厂商实际实例的验证结果以正式验收记录为准。 |
+
+## Amazon RDS 与 CloudWatch
+
+在资产中选择托管 PostgreSQL，填写 RDS 返回的实例域名及端口，启用证书及主机名验证。为采集进程设置 `DBSPHERE_RDS_BINDINGS`，用区域和实例标识绑定需要采集 CloudWatch 的数据库。重启采集进程应用配置。
+
+```json
+[
+  {
+    "host": "example.abcd.us-east-1.rds.amazonaws.com",
+    "region": "us-east-1",
+    "instanceId": "example"
+  }
+]
+```
+
+采集进程通过 AWS SDK for Go v2 加载凭据。运行环境有 IAM 角色时可使用其凭据。Compose 支持 `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY` 和 `AWS_SESSION_TOKEN`。将凭据配置在采集进程运行环境，并按 AWS 机制轮换。采集所需的 IAM 查询权限如下。CloudWatch 的 `GetMetricData` 使用 `*` 资源，RDS 权限按部署的实例范围配置。 [RDS IAM 权限](https://docs.aws.amazon.com/service-authorization/latest/reference/list_rds.html) · [CloudWatch IAM 权限](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazoncloudwatch.html)
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["rds:DescribeDBInstances"],
+      "Resource": "arn:aws:rds:us-east-1:123456789012:db:example"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["cloudwatch:GetMetricData"],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+采集器通过 `DescribeDBInstances` 核对实例标识、PostgreSQL 18、域名和端口。CloudWatch 以 `DBInstanceIdentifier` 为维度，以 60 秒周期读取 `AWS/RDS` 的 CPU 利用率、连接数、存储余量和读写延迟。每次查询最近 15 分钟，允许延迟上报的点随下一次采样进入证据。同一采样内按时间过滤重复点。 [RDS API](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DescribeDBInstances.html) · [CloudWatch 指标维度](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/metrics_dimensions.html)
+
+资产页显示云侧状态、指标单位、最近点及数据库采样时间差。权限受限、API 限频、实例映射异常或指标缺采进入单独的 CloudWatch 事件。事件中的规则诊断、触发和恢复采样都沿同一事件 ID 查看。数据库侧采样并行运行，云侧限频由 SDK 在采集超时内退避。AI 证据使用采样时间差和引用 ID。
+
+兼容验收在隔离的 PostgreSQL 18 和模拟 AWS API 上进行，适用于无需云账号的验收场景。真实 AWS 账号、网络、区域和权限的验收状态见支持矩阵。 [支持矩阵](SUPPORT_MATRIX.md)
 | Linux 或 Kubernetes 信号 | 托管数据库端点提供数据库侧观测。操作系统与 Kubernetes 侧信号需要对应数据源。 |
 
 ## 运行验收

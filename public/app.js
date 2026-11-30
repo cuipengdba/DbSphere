@@ -1876,6 +1876,7 @@ async function showAsset(id, layer, background = false) {
   detail.append(cell('p', `采集状态：${assetHealth(asset).label} · ${formatTime(asset.lastSampleAt)}${asset.lastError ? ' · ' + asset.lastError : ''}`));
   if (readiness) detail.append(readinessPanel(readiness, readiness.status === 'failed' || readiness.status === 'limited'));
   else renderSignalCoverage(detail, asset, currentSample, performance);
+  if (currentSample?.metrics?.rdsCloud) renderRDSCloud(detail, currentSample.metrics.rdsCloud);
   if (pg18Store) {
     const trendHead = document.createElement('div'); trendHead.className = 'obs-trend-head';
     trendHead.append(cell('h3', '采样与连接趋势'));
@@ -2205,6 +2206,34 @@ function renderSignalCoverage(target, asset, sample, performance) {
     const kernel = metrics.adapter?.product === 'highgo' ? '瀚高数据库 · PostgreSQL 兼容内核' : 'PostgreSQL';
     panel.append(cell('h4', `${kernel} ${compatibility.major} 版本能力${compatibility.lifecycle === 'upstream_eol' ? ' · 上游已停止支持' : ''}`), signals);
   }
+  target.append(panel);
+}
+
+function rdsCloudStatus(status) {
+  return {
+    ok: '已采集', partial: '部分指标缺采或延迟', missing: '缺采', limited_permissions: '权限受限',
+    rate_limited: 'API 限频', credentials_unavailable: 'AWS 凭据不可用', identity_mismatch: '实例映射待核对', unavailable: 'API 采集失败'
+  }[status] || '未知';
+}
+
+function renderRDSCloud(target, cloud) {
+  const panel = document.createElement('details');
+  panel.className = 'settings-details';
+  panel.append(cell('summary', `AWS RDS CloudWatch · ${rdsCloudStatus(cloud.status)}`));
+  panel.append(cell('p', [cloud.region, cloud.instanceId, cloud.identityVerified ? 'RDS 端点已核对' : 'RDS 端点待核对',
+    `AWS/RDS · ${cloud.periodSeconds} 秒周期`].join(' · ')));
+  if (cloud.databaseAt && cloud.latestAt) {
+    panel.append(cell('p', `数据库采样 ${formatTime(cloud.databaseAt)} · 最近云指标 ${formatTime(cloud.latestAt)} · 相差 ${cloud.offsetSeconds} 秒`));
+  }
+  const rows = cell('div', '', 'diagnostic-list');
+  for (const metric of cloud.metrics || []) {
+    const point = metric.points?.[metric.points.length - 1];
+    const row = cell('div');
+    row.append(cell('strong', metric.name), cell('span', [rdsCloudStatus(metric.status),
+      point ? `${point.value} ${metric.unit} · ${formatTime(point.at)}` : ''].filter(Boolean).join(' · ')));
+    rows.append(row);
+  }
+  panel.append(rows);
   target.append(panel);
 }
 
@@ -4265,7 +4294,7 @@ const replayKinds = { trace_span: '应用 Span', event_started: '事件开始', 
   notification_delivery: '通知尝试', notification_retry: '通知重试',
   external_alert_firing: '外部告警触发', external_alert_resolved: '外部告警恢复', external_ticket_linked: '外部工单关联',
   external_ticket_receipt: '外部工单回执',
-  collection_error: '采集发现异常', collection_recovered: '采样已恢复', mysql_lock_wait: 'InnoDB 锁等待', sqlserver_lock_wait: 'SQL Server 事务锁阻塞', oracle_lock_wait: 'Oracle 事务锁阻塞', oracle_tablespace_capacity: 'Oracle 表空间使用率过高', oceanbase_request_latency: 'OceanBase 租户请求延迟', tidb_transaction_wait: 'TiDB 事务等待', mongodb_primary_election: 'MongoDB 主节点不可见或切换', mongodb_replica_lag: 'MongoDB 副本应用落后', clickhouse_replica_backlog: 'ClickHouse 副本积压或失联', clickhouse_disk_capacity: 'ClickHouse 磁盘使用率升高', dm8_lock_wait: '达梦事务锁等待', kingbase_lock_wait: '金仓锁等待', opengauss_lock_wait: 'openGauss 锁等待', recovery_verified: '人工验证恢复',
+  collection_error: '采集发现异常', collection_recovered: '采样已恢复', mysql_lock_wait: 'InnoDB 锁等待', sqlserver_lock_wait: 'SQL Server 事务锁阻塞', oracle_lock_wait: 'Oracle 事务锁阻塞', oracle_tablespace_capacity: 'Oracle 表空间使用率过高', oceanbase_request_latency: 'OceanBase 租户请求延迟', tidb_transaction_wait: 'TiDB 事务等待', mongodb_primary_election: 'MongoDB 主节点不可见或切换', mongodb_replica_lag: 'MongoDB 副本应用落后', clickhouse_replica_backlog: 'ClickHouse 副本积压或失联', clickhouse_disk_capacity: 'ClickHouse 磁盘使用率升高', rds_cloudwatch_gap: 'AWS RDS CloudWatch 采样缺口', dm8_lock_wait: '达梦事务锁等待', kingbase_lock_wait: '金仓锁等待', opengauss_lock_wait: 'openGauss 锁等待', recovery_verified: '人工验证恢复',
   redis_eviction: 'Redis 缓存淘汰', redis_sentinel_failover: 'Sentinel 主节点异常或切换', redis_slots_unhealthy: 'Redis 槽位异常',
   etcd_leader_change: 'etcd Leader 中断或切换', etcd_health_degraded: 'etcd 健康检查异常', etcd_disk_latency: 'etcd 磁盘延迟',
   linux_state: 'Linux 采集', k8s_state: 'Kubernetes 采集', pgbouncer_state: 'PgBouncer 采集', patroni_state: 'Patroni 采集',
@@ -6575,7 +6604,12 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
       row.append(button);
     }
     const recoverySample = evidence.kind === 'alert_recovered' || evidence.kind === 'collection_recovered';
-    if ((recoverySample || ['collection_error', 'alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'sqlserver_lock_wait', 'oracle_lock_wait', 'oracle_tablespace_capacity', 'oceanbase_request_latency', 'tidb_transaction_wait', 'mongodb_primary_election', 'mongodb_replica_lag', 'clickhouse_replica_backlog', 'clickhouse_disk_capacity', 'mariadb_ha_replication', 'greatsql_ha_group'].includes(evidence.kind)) &&
+    if (evidence.payload.cloudStatus) {
+      const cloudOffset = evidence.payload.offsetSeconds;
+      const reading = Number.isFinite(cloudOffset) ? ` · 与数据库采样相差 ${cloudOffset} 秒` : '';
+      row.append(cell('p', `CloudWatch ${rdsCloudStatus(evidence.payload.cloudStatus)}${reading}`, 'hint'));
+    }
+    if ((recoverySample || ['collection_error', 'alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'sqlserver_lock_wait', 'oracle_lock_wait', 'oracle_tablespace_capacity', 'oceanbase_request_latency', 'tidb_transaction_wait', 'mongodb_primary_election', 'mongodb_replica_lag', 'clickhouse_replica_backlog', 'clickhouse_disk_capacity', 'rds_cloudwatch_gap', 'mariadb_ha_replication', 'greatsql_ha_group'].includes(evidence.kind)) &&
         sampleUUID.test(evidence.payload.sampleId || '')) {
       const label = recoverySample ? '查看恢复采样' : '查看触发采样';
       const link = cell('a', label, 'monitor-link');

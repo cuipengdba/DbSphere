@@ -409,6 +409,25 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 			}
 			continue
 		}
+		if item.Kind == rdsCollectionGroup {
+			var payload map[string]any
+			if json.Unmarshal(item.Payload, &payload) == nil {
+				checks := map[string]string{
+					"identity_mismatch": "核对区域、实例标识及 RDS API 返回的数据库端点",
+					"limited_permissions": "核对 RDS DescribeDBInstances 和 CloudWatch GetMetricData 权限",
+					"credentials_unavailable": "核对采集服务使用的 AWS 凭据",
+					"rate_limited": "核对 CloudWatch 和 RDS API 配额及最近采集频率",
+					"partial": "核对原始 CloudWatch 指标状态及后续补采窗口",
+				}
+				check := checks[stringValue(payload["cloudStatus"])]
+				if check == "" {
+					check = "核对区域 API 可达性和 TLS 状态"
+				}
+				addCandidate(item.Kind, "AWS RDS 同期指标存在采集缺口", "medium", []string{item.ID}, []string{check},
+					"CloudWatch 点与数据库采样的时间差见原始采样。", nil, item.ObservedAt, nil)
+			}
+			continue
+		}
 		if item.Kind == clickHouseReplicasGroup || item.Kind == clickHouseCapacityGroup {
 			var payload map[string]any
 			if json.Unmarshal(item.Payload, &payload) == nil && stringValue(payload["nodeId"]) != "" {

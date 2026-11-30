@@ -2,17 +2,18 @@
 
 **全域数据库智能运维管理平台**
 
-[![当前正式版 v4.16.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
+[![当前正式版 v4.17.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
 
 DbSphere 是面向数据库、缓存和 Kubernetes 控制面的开源运维工作台。在浏览器中查看各引擎和 Linux 指标，从异常图表进入问题事件，沿同一个事件 ID 查到根因候选、原始证据和恢复记录。
 
-**[快速开始](docs/QUICK_START.md)** · [下载 v4.16.0 一键离线包](https://github.com/cuipengdba/DbSphere/releases/tag/v4.16.0) · [部署手册](docs/OFFLINE_DEPLOYMENT.md) · [支持矩阵](#支持矩阵) · [试点验收](docs/PILOT_ACCEPTANCE.md) · [企业自托管](docs/ENTERPRISE_SUBSCRIPTION.md) · [版本说明](docs/RELEASE_NOTES_V4.16.0.md) · [4.x 路线图](docs/ROADMAP_V4.0_V4.20.md)
+**[快速开始](docs/QUICK_START.md)** · [下载 v4.17.0 一键离线包](https://github.com/cuipengdba/DbSphere/releases/tag/v4.17.0) · [部署手册](docs/OFFLINE_DEPLOYMENT.md) · [支持矩阵](#支持矩阵) · [试点验收](docs/PILOT_ACCEPTANCE.md) · [企业自托管](docs/ENTERPRISE_SUBSCRIPTION.md) · [版本说明](docs/RELEASE_NOTES_V4.17.0.md) · [4.x 路线图](docs/ROADMAP_V4.0_V4.20.md)
 
 ## 支持矩阵
 
 | 纳管数据源 | 兼容版本或模式 | 主要采集与诊断能力 |
 | --- | --- | --- |
 | PostgreSQL | 14–19 | 连接、事务、锁与等待、WAL、复制、容量及 SQL 统计。 |
+| [Amazon RDS for PostgreSQL](docs/MANAGED_POSTGRESQL.md#amazon-rds-与-cloudwatch) | PostgreSQL 18 · v4.17.0 新增 | 只读 TLS、RDS 实例核对、CloudWatch 采样与恢复。验收范围见支持矩阵。 |
 | PostgreSQL 日志持续接入 | v3.15.0 新增 | 按文件代次和确认偏移接收日志。PG18.7 实测 JSON Lines 增量接入、续传和事件内 SQL 复测。 |
 | MySQL | 8.4 LTS | InnoDB 缓冲池、事务等待、SQL 指纹及复制通道。 |
 | MariaDB | 11.4 LTS · v4.10.0 新增 | 连接、InnoDB、SQL 指纹及两节点异步复制。实测 11.4.14。 |

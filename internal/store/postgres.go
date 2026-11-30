@@ -25,6 +25,7 @@ type Postgres struct {
 	tracePodMu                    sync.Mutex
 	tracePodCache                 map[string]tracePodCacheEntry
 	containerStorage              collector.ContainerStorageConfig
+	rdsCollector                  *collector.RDSCollector
 	openBao                       *security.OpenBao
 }
 
@@ -34,6 +35,8 @@ func (s *Postgres) ConfigureOpenBao(client *security.OpenBao) { s.openBao = clie
 func (s *Postgres) ConfigureContainerStorage(cfg collector.ContainerStorageConfig) {
 	s.containerStorage = cfg
 }
+
+func (s *Postgres) ConfigureRDS(collector *collector.RDSCollector) { s.rdsCollector = collector }
 
 // SetPlatformReplica records the local collector identity before starting workers.
 func (s *Postgres) SetPlatformReplica(id string) { s.platformReplicaID = id }
