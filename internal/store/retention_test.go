@@ -152,9 +152,20 @@ func TestGoRetentionKeepsEvidenceAndPendingNotifications(t *testing.T) {
 	var status struct {
 		RetentionDays      int `json:"retentionDays"`
 		EventRetentionDays int `json:"eventRetentionDays"`
+		SampleCapacity     struct {
+			Status           string `json:"status"`
+			ObservationDays  int    `json:"observationDays"`
+			RetainedBytes    int64  `json:"retainedBytes"`
+			NewBytesIn30Days int64  `json:"newBytesIn30Days"`
+		} `json:"sampleCapacity"`
 	}
 	if err := json.Unmarshal(storage, &status); err != nil || status.RetentionDays != 30 || status.EventRetentionDays != 60 {
 		t.Fatalf("Go storage did not show active retention policy: %+v %v", status, err)
+	}
+	capacity := status.SampleCapacity
+	if capacity.Status != "estimated" || capacity.ObservationDays != 7 || capacity.RetainedBytes <= 0 ||
+		capacity.RetainedBytes != capacity.NewBytesIn30Days {
+		t.Fatalf("storage forecast did not apply the 30-day sample policy: %+v", capacity)
 	}
 	for _, want := range []int64{1, 1, 0} {
 		removed, err := pg.PruneSamples(ctx, cutoff, 1)

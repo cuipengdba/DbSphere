@@ -3258,6 +3258,8 @@ function renderStorage(storage) {
     return;
   }
   const mib = value => `${(value / 1024 / 1024).toFixed(1)} MiB`;
+  const capacity = storage.sampleCapacity;
+  const estimate = value => Number.isFinite(value) ? `${mib(value)}（估算）` : '需至少 7 天采样';
   const grid = document.createElement('div'); grid.className = 'metric-grid';
   for (const [label, value] of [
     ['PG18 数据库占用', mib(storage.databaseBytes)],
@@ -3268,6 +3270,10 @@ function renderStorage(storage) {
     ['预计每日采样', storage.estimatedSamplesPerDay],
     ['预计每日采样增长', `${mib(storage.estimatedSampleBytesPerDay)}（粗估）`],
     ['采样保留期', storage.retentionDays ? `${storage.retentionDays} 天` : '未启用自动清理'],
+    ...(capacity ? [
+      ['按保留期预计采样空间', capacity.status === 'unbounded' ? '取决于累计采样量' : estimate(capacity.retainedBytes)],
+      ['未来 30 天预计新增采样', estimate(capacity.newBytesIn30Days)]
+    ] : []),
     ['已结事件保留期', storage.eventRetentionDays ? `${storage.eventRetentionDays} 天` : '永久保留'],
     ['最早采样', formatTime(storage.oldestSampleAt)],
     ['PG18 监控存储备份', storage.backup?.status === 'ok'

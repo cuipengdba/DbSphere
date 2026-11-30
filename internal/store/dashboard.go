@@ -152,7 +152,12 @@ func (s *Postgres) storageSnapshot(ctx context.Context) (json.RawMessage, error)
 			(SELECT coalesce(sum(pg_total_relation_size(inhrelid)),0) FROM pg_inherits
 			WHERE inhparent='samples'::regclass) AS sample_partition_bytes,
 			(SELECT coalesce(sum(pg_total_relation_size(inhrelid)),0) FROM pg_inherits
-			WHERE inhparent='events'::regclass) AS event_partition_bytes)
+			WHERE inhparent='events'::regclass) AS event_partition_bytes), sample_growth AS (
+		SELECT round(s.recent_samples::numeric / 7) AS samples_per_day,
+			CASE WHEN s.sample_count=0 THEN 0 ELSE
+				round(z.sample_partition_bytes::numeric / s.sample_count * (s.recent_samples::numeric / 7)) END AS bytes_per_day,
+			s.oldest_sample_at<=now()-interval '7 days' AND s.recent_samples>0 AS sufficient_history
+		FROM sample_stats s CROSS JOIN sizes z)
 		SELECT jsonb_build_object('mode','postgresql18',
 			'databaseBytes',sizes.database_bytes,
 			'samplePartitionBytes',sizes.sample_partition_bytes,
@@ -162,13 +167,16 @@ func (s *Postgres) storageSnapshot(ctx context.Context) (json.RawMessage, error)
 			'openEventCount',event_stats.open_event_count,
 			'oldestSampleAt',sample_stats.oldest_sample_at,
 			'newestSampleAt',sample_stats.newest_sample_at,
-			'estimatedSamplesPerDay',round(sample_stats.recent_samples::numeric/7),
-			'estimatedSampleBytesPerDay',CASE WHEN sample_stats.sample_count=0 THEN 0 ELSE
-				round(sizes.sample_partition_bytes::numeric/sample_stats.sample_count *
-				round(sample_stats.recent_samples::numeric/7)) END,
+			'estimatedSamplesPerDay',sample_growth.samples_per_day,
+			'estimatedSampleBytesPerDay',sample_growth.bytes_per_day,
+			'sampleCapacity',jsonb_build_object(
+				'status',CASE WHEN $1::int=0 THEN 'unbounded' WHEN sample_growth.sufficient_history THEN 'estimated' ELSE 'insufficient_history' END,
+				'observationDays',7,
+				'retainedBytes',CASE WHEN $1::int>0 AND sample_growth.sufficient_history THEN sample_growth.bytes_per_day*$1::int END,
+				'newBytesIn30Days',CASE WHEN sample_growth.sufficient_history THEN sample_growth.bytes_per_day*30 END),
 			'retentionDays',nullif($1::int,0),'eventRetentionDays',nullif($2::int,0),
 			'backup',$3::jsonb)
-		FROM sample_stats,event_stats,sizes`, s.sampleRetentionDays, s.eventRetentionDays, collector.StoreBackup(time.Now().UTC())).Scan(&raw)
+		FROM sample_stats,event_stats,sizes,sample_growth`, s.sampleRetentionDays, s.eventRetentionDays, collector.StoreBackup(time.Now().UTC())).Scan(&raw)
 	if err != nil {
 		return nil, fmt.Errorf("read PostgreSQL 18 storage status: %w", err)
 	}
