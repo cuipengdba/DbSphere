@@ -123,7 +123,7 @@ func (OceanBaseAdapter) Collect(ctx context.Context, target Target, password str
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		var remote *mysql.MySQLError
-		if errors.As(err, &remote) && (remote.Number == 1044 || remote.Number == 1045 || remote.Number == 1049) {
+		if errors.As(err, &remote) && (remote.Number == 1044 || remote.Number == 1045 || remote.Number == 1049 || remote.Number == 1227) {
 			return collectoradapter.Snapshot{}, ErrOceanBaseAccess
 		}
 		var verification *tls.CertificateVerificationError
