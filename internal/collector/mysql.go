@@ -89,6 +89,7 @@ type MySQLMetrics struct {
 	Version              string                    `json:"version"`
 	Database             string                    `json:"database,omitempty"`
 	ServerUUID           string                    `json:"serverUuid"`
+	ServerID             uint32                    `json:"serverId,omitempty"`
 	ServerReadOnly       *bool                     `json:"serverReadOnly,omitempty"`
 	Connections          *int                      `json:"connections"`
 	Running              *int                      `json:"running"`

@@ -81,8 +81,11 @@ func nativeHAEvent(kind string) (engine, action string) {
 	if kind == greatSQLGroup {
 		return "greatsql", "group"
 	}
-	if kind == "mysql_ha_entry" {
-		return "mysql", "entry"
+	if kind == sqlServerReplicaGroup {
+		return "sqlserver", "replication"
+	}
+	if action == "entry" && (engine == "mysql" || engine == "mariadb" || engine == "sqlserver") {
+		return engine, action
 	}
 	if (engine == "kingbase" || engine == "dm8") && (action == "role" || action == "replication" || action == "archive") {
 		return engine, action
@@ -96,6 +99,9 @@ func nativeHALabel(engine string) string {
 	}
 	if engine == "mysql" || engine == "mariadb" || engine == "greatsql" {
 		return mysqlFamilyLabel(engine)
+	}
+	if engine == "sqlserver" {
+		return "SQL Server"
 	}
 	return "金仓 V9"
 }

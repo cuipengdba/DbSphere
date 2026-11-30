@@ -27,16 +27,17 @@ var (
 )
 
 type SQLServerMetrics struct {
-	Version         string             `json:"version"`
-	Edition         string             `json:"edition"`
-	Database        string             `json:"database"`
-	Requests        []SQLServerRequest `json:"requests"`
-	RequestsCapped  bool               `json:"requestsCapped,omitempty"`
-	LockWaits       []SQLServerRequest `json:"lockWaits"`
-	LockWaitsCapped bool               `json:"lockWaitsCapped,omitempty"`
-	LogSpace        *SQLServerLogSpace `json:"logSpace"`
-	FileIO          []SQLServerFileIO  `json:"fileIO"`
-	FileIOCapped    bool               `json:"fileIOCapped,omitempty"`
+	Version         string                `json:"version"`
+	Edition         string                `json:"edition"`
+	Database        string                `json:"database"`
+	Requests        []SQLServerRequest    `json:"requests"`
+	RequestsCapped  bool                  `json:"requestsCapped,omitempty"`
+	LockWaits       []SQLServerRequest    `json:"lockWaits"`
+	LockWaitsCapped bool                  `json:"lockWaitsCapped,omitempty"`
+	LogSpace        *SQLServerLogSpace    `json:"logSpace"`
+	FileIO          []SQLServerFileIO     `json:"fileIO"`
+	FileIOCapped    bool                  `json:"fileIOCapped,omitempty"`
+	Availability    SQLServerAvailability `json:"availability"`
 }
 
 type SQLServerRequest struct {
@@ -101,25 +102,32 @@ func sqlServerError(err error) error {
 	return ErrSQLServerConnect
 }
 
-func (SQLServerAdapter) Collect(ctx context.Context, target Target, password string) (collectoradapter.Snapshot, error) {
+func sqlServerDB(target Target, password string) (*sql.DB, error) {
 	if target.SSLMode != "require" {
-		return collectoradapter.Snapshot{}, ErrSQLServerTLS
+		return nil, ErrSQLServerTLS
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	config, err := msdsn.Parse(sqlServerURL(target, password))
 	if err != nil {
-		return collectoradapter.Snapshot{}, ErrSQLServerConnect
+		return nil, ErrSQLServerConnect
 	}
 	if encoded := os.Getenv("DBSPHERE_SQLSERVER_CA_PEM_BASE64"); encoded != "" {
 		pem, err := base64.StdEncoding.DecodeString(encoded)
 		roots := x509.NewCertPool()
 		if err != nil || !roots.AppendCertsFromPEM(pem) {
-			return collectoradapter.Snapshot{}, ErrSQLServerTLS
+			return nil, ErrSQLServerTLS
 		}
 		config.TLSConfig.RootCAs = roots
 	}
-	db := sql.OpenDB(mssql.NewConnectorConfig(config))
+	return sql.OpenDB(mssql.NewConnectorConfig(config)), nil
+}
+
+func (SQLServerAdapter) Collect(ctx context.Context, target Target, password string) (collectoradapter.Snapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db, err := sqlServerDB(target, password)
+	if err != nil {
+		return collectoradapter.Snapshot{}, err
+	}
 	defer db.Close()
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -203,8 +211,15 @@ func (SQLServerAdapter) Collect(ctx context.Context, target Target, password str
 		detail.FileIO = items[:min(len(items), sqlServerRows)]
 		return nil
 	})
+	read("availabilityGroup", "sys.dm_hadr_database_replica_states / sys.availability_replicas", func() error {
+		return readSQLServerAvailability(ctx, conn, &detail.Availability)
+	})
+	role := detail.Availability.Role
+	if role == "" {
+		role = "standalone"
+	}
 	report := collectoradapter.Report{Contract: collectoradapter.ContractVersion, Engine: "sqlserver", Product: "Microsoft SQL Server",
-		Profile: "sqlserver-2022-dmv", Version: major * 10000, Role: "standalone", Signals: signals,
+		Profile: "sqlserver-2022-dmv", Version: major * 10000, Role: role, Signals: signals,
 		Transport: collectoradapter.Transport{Encrypted: true, Verified: true, Protocol: "TDS", ReadOnly: !privileged}}
 	return collectoradapter.Snapshot{Report: report, Metrics: map[string]any{
 		"sqlserver": detail, "role": report.Role, "version_num": report.Version,

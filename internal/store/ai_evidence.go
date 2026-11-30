@@ -44,6 +44,9 @@ var reviewSourceKinds = []string{
 	"etcd_disk_latency",
 	"statement_retest",
 	mariaDBReplicaGroup,
+	"mariadb_ha_entry",
+	"sqlserver_ha_entry",
+	sqlServerReplicaGroup,
 	greatSQLGroup,
 }
 

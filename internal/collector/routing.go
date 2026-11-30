@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cuipengdba/dbsphere/internal/assets"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -24,6 +25,8 @@ type RouteProbe struct {
 	Database   string    `json:"database,omitempty"`
 	Role       string    `json:"role,omitempty"`
 	ServerUUID string    `json:"serverUuid,omitempty"`
+	ServerID   uint32    `json:"serverId,omitempty"`
+	GroupID    string    `json:"groupId,omitempty"`
 	StartedAt  time.Time `json:"-"`
 	ObservedAt time.Time `json:"observedAt"`
 	DurationMS int64     `json:"durationMs"`
@@ -41,7 +44,11 @@ func ProbeMySQLRoute(ctx context.Context, target Target, password string) (probe
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	connector, err := mysql.NewConnector(readOnlyMySQLConfig(target, password))
+	config := readOnlyMySQLConfig(target, password)
+	if target.Runtime == assets.RuntimeMariaDB {
+		config.Params = map[string]string{"tx_read_only": "ON", "max_statement_time": "2"}
+	}
+	connector, err := mysql.NewConnector(config)
 	if err != nil {
 		probe.Status = "configuration_error"
 		return
@@ -51,9 +58,16 @@ func ProbeMySQLRoute(ctx context.Context, target Target, password string) (probe
 	var version, comment, host, uuid string
 	var port int
 	var globalReadOnly, sessionReadOnly bool
-	err = db.QueryRowContext(ctx, `SELECT @@version,@@version_comment,@@hostname,@@port,@@server_uuid,
-		(@@global.read_only OR @@global.super_read_only),@@session.transaction_read_only`).
-		Scan(&version, &comment, &host, &port, &uuid, &globalReadOnly, &sessionReadOnly)
+	if target.Runtime == assets.RuntimeMariaDB {
+		probe.Source = "MariaDB read-only session through configured entry"
+		err = db.QueryRowContext(ctx, `SELECT @@version,@@version_comment,@@hostname,@@port,@@global.server_id,
+			@@global.read_only,@@session.tx_read_only`).
+			Scan(&version, &comment, &host, &port, &probe.ServerID, &globalReadOnly, &sessionReadOnly)
+	} else {
+		err = db.QueryRowContext(ctx, `SELECT @@version,@@version_comment,@@hostname,@@port,@@server_uuid,
+			(@@global.read_only OR @@global.super_read_only),@@session.transaction_read_only`).
+			Scan(&version, &comment, &host, &port, &uuid, &globalReadOnly, &sessionReadOnly)
+	}
 	if err != nil {
 		var rejected *mysql.MySQLError
 		if errors.As(err, &rejected) {
@@ -63,7 +77,7 @@ func ProbeMySQLRoute(ctx context.Context, target Target, password string) (probe
 		}
 		return
 	}
-	if !mysql84Version.MatchString(version) || !strings.Contains(strings.ToLower(comment), "mysql") || !sessionReadOnly {
+	if _, err := mysqlFamilyIdentity(target.Runtime, version, comment); err != nil || !sessionReadOnly {
 		probe.Status = "configuration_error"
 		return
 	}

@@ -14,7 +14,8 @@ func collectMariaDBSnapshot(ctx context.Context, conn *sql.Conn, target Target, 
 	var readOnly, sessionReadOnly, performanceSchema bool
 	var pageSize uint64
 	if err := conn.QueryRowContext(ctx, `SELECT @@global.read_only, @@session.tx_read_only, @@global.max_connections,
-		@@performance_schema, @@global.innodb_page_size`).Scan(&readOnly, &sessionReadOnly, &details.MaxConnections, &performanceSchema, &pageSize); err != nil {
+		@@performance_schema, @@global.innodb_page_size, @@global.server_id`).
+		Scan(&readOnly, &sessionReadOnly, &details.MaxConnections, &performanceSchema, &pageSize, &details.ServerID); err != nil {
 		return collectoradapter.Snapshot{}, err
 	}
 	if err := setMySQLFamilyTransport(ctx, conn, target, &report, sessionReadOnly, readOnly); err != nil {

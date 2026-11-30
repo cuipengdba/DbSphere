@@ -212,7 +212,7 @@ func (s *Postgres) checkAsset(ctx context.Context, id string, key []byte, lease 
 		return s.checkRedis(ctx, id, target, password, lease, interval, nativeInfraTarget{host: linuxHost, exporterPort: exporterPort})
 	}
 	if runtime == assets.RuntimeSQLServer {
-		return s.checkSQLServer(ctx, id, target, password, lease, interval, nativeInfraTarget{host: linuxHost, exporterPort: exporterPort})
+		return s.checkSQLServer(ctx, id, target, password, lease, interval, nativeInfraTarget{host: linuxHost, exporterPort: exporterPort}, routeSettings)
 	}
 	if runtime == assets.RuntimeOracle {
 		return s.checkOracle(ctx, id, target, password, lease, interval, nativeInfraTarget{host: linuxHost, exporterPort: exporterPort})
@@ -763,9 +763,9 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 		}
 	}
 	if isMySQL {
-		if runtime == assets.RuntimeMySQL {
-			if err := recordMySQLRouteEvent(ctx, tx, id, sampleID, metrics, now); err != nil {
-				return CheckResult{}, fmt.Errorf("record MySQL writer entry event: %w", err)
+		if runtime == assets.RuntimeMySQL || runtime == assets.RuntimeMariaDB {
+			if err := recordNativeEntryEvent(ctx, tx, id, sampleID, runtime, label, label+" read-only session through configured entry", metrics, now); err != nil {
+				return CheckResult{}, fmt.Errorf("record %s writer entry event: %w", label, err)
 			}
 		}
 		if status == "ok" {
@@ -786,9 +786,15 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 			}
 		}
 	} else if runtime == assets.RuntimeSQLServer {
+		if err := recordNativeEntryEvent(ctx, tx, id, sampleID, runtime, label, "SQL Server availability group listener probe", metrics, now); err != nil {
+			return CheckResult{}, fmt.Errorf("record SQL Server listener event: %w", err)
+		}
 		if status == "ok" {
 			if err := recordSQLServerLockEvent(ctx, tx, id, sampleID, metrics, now); err != nil {
 				return CheckResult{}, fmt.Errorf("record SQL Server lock event: %w", err)
+			}
+			if err := recordSQLServerReplicationEvent(ctx, tx, id, sampleID, metrics, now); err != nil {
+				return CheckResult{}, fmt.Errorf("record SQL Server replication event: %w", err)
 			}
 		}
 	} else if runtime == assets.RuntimeOracle {

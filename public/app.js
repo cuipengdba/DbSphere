@@ -725,10 +725,15 @@ async function showHAHistory(params) {
     if (request.signal.aborted) return;
     const roles = {primary: '主库', standby: '备库', writable: '可写角色', read_only: '只读角色'};
     const replay = {caught_up: '已追平观测位点', lagging: '有待回放数据', paused: '回放暂停', stopped: '复制线程停止'};
-    const scope = {local_wal: '本机已接收 WAL', sender_wal: '发送端可见链路', received_gtid: '通道已接收 GTID', local_native: '本机回放位点'};
+    const scope = {local_wal: '本机已接收 WAL', sender_wal: '发送端可见链路', received_gtid: '通道已接收 GTID',
+      local_native: '本机回放位点', mariadb_replication: 'MariaDB 通道超出配置延迟的时间', sqlserver_redo: '本机重做队列'};
     const changes = {gap: '采样缺口', role: '直连角色变化', node: '直连节点变化', control: '控制面变化', timeline: '时间线变化', replay: '复制状态变化', route: '入口探测变化', entry_configuration: '入口配置变化'};
     content.replaceChildren(cell('h2', metadata.name), cell('p', `${formatTime(history.from)} 至 ${formatTime(history.to)}`, 'hint'),
       cell('p', '入口落点来自只读连接。追平状态以对应的 WAL、GTID 或厂商位点为范围。事件链接仅引用该事件保存的采样。', 'hint'));
+    if (history.impact) {
+      const impact = history.impact;
+      content.append(cell('p', `事件窗口 ${formatTime(impact.startedAt)} 至 ${formatTime(impact.endedAt || history.to)} · 原始证据覆盖 ${impact.linkedSamples}/${impact.samples} 条窗口内采样`, 'hint'));
+    }
     if (!history.samples.length) {
       content.append(cell('p', '此时段缺少可查看的主备采样。', 'empty'));
       return;
@@ -918,6 +923,12 @@ function renderEngineDiagnosisSample(engine, sample) {
     if (metrics.blockersCapped || metrics.tablespacesCapped || metrics.fileIOCapped) block.append(cell('p', '部分明细超过采样上限。', 'hint'));
     if (sample.signals?.length) table('采样来源', ['来源', '状态'], sample.signals.map(signal => [signal.source, signal.status]));
   } else if (engine === 'sqlserver') {
+    const availability = metrics.availability;
+    if (availability?.group) block.append(cell('p', `${availability.group} · ${availability.backend} · ${availability.role}`));
+    table('Always On 可用性组', ['副本', '角色', '提交模式', '同步状态', '健康状态', '待发送', '待回放'],
+      availability?.replicas?.map(row => [row.server, row.role, row.commitMode, row.synchronization,
+        row.suspended ? '数据移动暂停' : row.health, reading(row.logSendKb, ' KiB'), reading(row.redoKb, ' KiB')]),
+      signals.get('availabilityGroup'));
     const requestRows = rows => rows?.map(row => [row.sessionId, row.requestId, row.blockingSessionId || '—',
       row.waitType || '—', reading(row.waitMs, ' ms'), reading(row.elapsedMs, ' ms')]);
     const columns = ['会话', '请求', '阻塞会话', '等待类型', '等待时长', '请求时长'];
@@ -1779,6 +1790,12 @@ async function showAsset(id, layer, background = false) {
       detail.append(cell('p', current?.error || '等待首次有效采样。', 'hint'));
     }
     attachCollectionHistory(detail, id);
+    if (asset.runtime === 'sqlserver') {
+      detail.append(haHistoryLink(id));
+      const settings = await api(`/api/assets/${id}/routing`).catch(() => null);
+      if (!valid()) return;
+      if (settings) renderRoutingSettings(detail, asset, settings, current);
+    }
     if (readiness) detail.append(readinessPanel(readiness, readiness.status === 'limited' || readiness.status === 'failed'));
     return;
   }
@@ -1786,11 +1803,11 @@ async function showAsset(id, layer, background = false) {
     renderMySQLAsset(detail, asset, samples);
     if (asset.runtime === 'mysql') {
       appendSiteCollection(detail, asset);
-      detail.append(haHistoryLink(id));
     }
+    if (nativeEntryKinds[asset.runtime]) detail.append(haHistoryLink(id));
     attachEngineDiagnosis(detail, asset);
     attachCollectionHistory(detail, id);
-    const settings = asset.runtime === 'mysql' ? await api(`/api/assets/${id}/routing`).catch(() => null) : null;
+    const settings = nativeEntryKinds[asset.runtime] ? await api(`/api/assets/${id}/routing`).catch(() => null) : null;
     if (!valid()) return;
     if (settings) renderRoutingSettings(detail, asset, settings, samples[0]?.collectedAt === asset.lastSampleAt ? samples[0] : null);
     if (readiness) detail.append(readinessPanel(readiness));
@@ -2017,12 +2034,15 @@ function appendSiteCollection(detail, asset) {
   detail.append(summary);
 }
 
-const routingKinds = {pgbouncer: 'PgBouncer', haproxy: 'HAProxy', k8s_service: 'Kubernetes Service', mysql_entry: 'MySQL 写入口'};
+const nativeEntryKinds = {mysql: 'mysql_entry', mariadb: 'mariadb_entry', sqlserver: 'sqlserver_listener'};
+const routingKinds = {pgbouncer: 'PgBouncer', haproxy: 'HAProxy', k8s_service: 'Kubernetes Service',
+  mysql_entry: 'MySQL 写入口', mariadb_entry: 'MariaDB 写入口', sqlserver_listener: 'SQL Server 可用性组监听器'};
 const routingStatus = {
   ok: '入口可用', misrouted: '入口转发错位', pool_exhausted: '连接池占满，客户端排队',
   ready_pod_entry_unreachable: 'Pod 已就绪，Service 入口不可达', unreachable: '入口不可达',
   dns_error: '入口 DNS 解析失败', timeout: '入口探测超时', postgres_rejected: 'PostgreSQL 拒绝连接或探测',
   mysql_rejected: 'MySQL 拒绝连接或探测',
+  sqlserver_rejected: 'SQL Server 拒绝连接或探测',
   connection_error: '入口握手失败', backend_unknown: '后端身份待核对',
   configuration_error: '探测配置有误', cancelled: '探测取消'
 };
@@ -2034,7 +2054,7 @@ function routingOverview(assetId, route, sampleId) {
   const roles = {primary: '主库', standby: '备库', writable: '可写角色', read_only: '只读角色'};
   const renderedRole = role => roles[role] ?? '未知';
   const probe = route.probe ?? {};
-  body.append(cell('p', [`入口后端 ${probe.backend || '未识别'}`, renderedRole(probe.role), probe.serverUuid,
+  body.append(cell('p', [`入口后端 ${probe.backend || '未识别'}`, renderedRole(probe.role), probe.serverUuid, probe.serverId && `server_id ${probe.serverId}`,
     probe.database && `库 ${probe.database}`, probe.durationMs != null && `${probe.durationMs} ms`].filter(Boolean).join(' · ')));
   if (route.readEntry) {
     const read = route.readProbe || {};
@@ -2106,14 +2126,16 @@ function renderRoutingSettings(detail, asset, settings, sample) {
     control.type = type; control.value = value; control.placeholder = placeholder;
     return control;
   };
-  const mysql = asset.runtime === 'mysql';
-  const kinds = Object.entries(routingKinds).filter(([kind]) => mysql ? kind === 'mysql_entry' :
-    kind !== 'mysql_entry' && (kind !== 'k8s_service' || asset.runtime === 'k8s'));
+  const native = nativeEntryKinds[asset.runtime];
+  const kinds = Object.entries(routingKinds).filter(([kind]) => native ? kind === native :
+    !Object.values(nativeEntryKinds).includes(kind) && (kind !== 'k8s_service' || asset.runtime === 'k8s'));
   const kind = select([['', '关闭'], ...kinds], settings.kind);
-  const entry = input(settings.entry, mysql ? 'mysql-router.example:3306' : 'db-service.namespace.svc.cluster.local:5432');
+  const entry = input(settings.entry, {mysql:'mysql-router.example:3306', mariadb:'mariadb.example:3306',
+    sqlserver:'ag-listener.example:1433'}[asset.runtime] || 'db-service.namespace.svc.cluster.local:5432');
   const read = input(settings.readEntry || '', '可选，连接应返回备库');
-  const role = select(mysql ? [['writable', '可写角色']] : [['', '仅观察'], ['primary', '主库'], ['standby', '备库']],
-    mysql ? 'writable' : settings.expectedRole);
+  const primary = asset.runtime === 'sqlserver';
+  const role = select(native ? (primary ? [['primary', '主副本']] : [['writable', '可写角色']]) : [['', '仅观察'], ['primary', '主库'], ['standby', '备库']],
+    native ? (primary ? 'primary' : 'writable') : settings.expectedRole);
   const match = input('', '', 'checkbox'); match.checked = settings.matchDirect;
   const backend = input(settings.haproxyBackend, '例如 postgres-primary');
   const stats = input('', settings.statsConfigured ? '已设置，留空保留' : 'HAProxy 只读统计地址', 'password');
@@ -2124,7 +2146,7 @@ function renderRoutingSettings(detail, asset, settings, sample) {
   field('HAProxy 后端名称', backend); field('HAProxy CSV 统计地址', stats);
   const updateFields = () => {
     for (const control of [entry, read, role, match]) control.parentElement.hidden = !kind.value;
-    if (mysql) read.parentElement.hidden = true;
+    if (native) read.parentElement.hidden = true;
     for (const control of [backend, stats]) control.parentElement.hidden = kind.value !== 'haproxy';
     entry.required = Boolean(kind.value);
   };
@@ -5841,7 +5863,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
     cell('small', `事件 ID ${event.id}`));
   if (['availability', 'replication'].includes(event.eventGroup) || /_ha_/.test(event.eventGroup || '')) {
     const asset = allAssets.find(item => item.id === event.assetId);
-    if (!asset || !['mariadb', 'greatsql', 'sqlserver', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'redis', 'etcd'].includes(asset.runtime)) summary.append(haHistoryLink(event.assetId, event));
+    if (!asset || !['greatsql', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'redis', 'etcd'].includes(asset.runtime)) summary.append(haHistoryLink(event.assetId, event));
   }
   const memberCount = new Set(impact?.members?.map(member => member.assetId)).size;
   const services = analysis.traceCoverage?.serviceImpact?.filter(service => service.errorTraces > 0).length || 0;
@@ -6609,7 +6631,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
       const reading = Number.isFinite(cloudOffset) ? ` · 与数据库采样相差 ${cloudOffset} 秒` : '';
       row.append(cell('p', `CloudWatch ${rdsCloudStatus(evidence.payload.cloudStatus)}${reading}`, 'hint'));
     }
-    if ((recoverySample || ['collection_error', 'alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'sqlserver_lock_wait', 'oracle_lock_wait', 'oracle_tablespace_capacity', 'oceanbase_request_latency', 'tidb_transaction_wait', 'mongodb_primary_election', 'mongodb_replica_lag', 'clickhouse_replica_backlog', 'clickhouse_disk_capacity', 'rds_cloudwatch_gap', 'mariadb_ha_replication', 'greatsql_ha_group'].includes(evidence.kind)) &&
+    if ((recoverySample || ['collection_error', 'alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'sqlserver_lock_wait', 'oracle_lock_wait', 'oracle_tablespace_capacity', 'oceanbase_request_latency', 'tidb_transaction_wait', 'mongodb_primary_election', 'mongodb_replica_lag', 'clickhouse_replica_backlog', 'clickhouse_disk_capacity', 'rds_cloudwatch_gap', 'mysql_ha_entry', 'mariadb_ha_entry', 'mariadb_ha_replication', 'sqlserver_ha_entry', 'sqlserver_ha_replication', 'greatsql_ha_group'].includes(evidence.kind)) &&
         sampleUUID.test(evidence.payload.sampleId || '')) {
       const label = recoverySample ? '查看恢复采样' : '查看触发采样';
       const link = cell('a', label, 'monitor-link');

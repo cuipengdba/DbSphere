@@ -33,6 +33,10 @@ type RoutingInput struct {
 	ReadEntry       *string `json:"readEntry"`
 }
 
+var nativeEntryKinds = map[string]string{
+	assets.RuntimeMySQL: "mysql_entry", assets.RuntimeMariaDB: "mariadb_entry", assets.RuntimeSQLServer: "sqlserver_listener",
+}
+
 func migrateRouting(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS asset_route_settings (
 		asset_id uuid PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
@@ -61,8 +65,7 @@ func (s *Postgres) SetRouting(ctx context.Context, id string, input RoutingInput
 	settings := input.RoutingSettings
 	if settings.Kind != "" {
 		host, port, err := assets.ParsePoolerEndpoint(strings.TrimSpace(settings.Entry))
-		if err != nil || (settings.Kind != "pgbouncer" && settings.Kind != "haproxy" && settings.Kind != "k8s_service" && settings.Kind != "mysql_entry") ||
-			(settings.ExpectedRole != "" && settings.ExpectedRole != "primary" && settings.ExpectedRole != "standby" && settings.ExpectedRole != "writable") {
+		if err != nil {
 			return RoutingSettings{}, ErrRoutingSettings
 		}
 		settings.Entry = net.JoinHostPort(host, strconv.Itoa(port))
@@ -110,12 +113,21 @@ func (s *Postgres) SetRouting(ctx context.Context, id string, input RoutingInput
 		}
 		return RoutingSettings{}, err
 	}
-	if runtime == assets.RuntimeMySQL {
-		if settings.Kind != "" && (settings.Kind != "mysql_entry" || settings.ExpectedRole != "writable" || readEntry != nil && *readEntry != "") {
+	if settings.Kind != "" {
+		if native := nativeEntryKinds[runtime]; native != "" {
+			role := "writable"
+			if runtime == assets.RuntimeSQLServer {
+				role = "primary"
+			}
+			if settings.Kind != native || settings.ExpectedRole != role || readEntry != nil && *readEntry != "" {
+				return RoutingSettings{}, ErrRoutingSettings
+			}
+		} else if !assets.IsPostgreSQLRuntime(runtime) ||
+			(settings.Kind != "pgbouncer" && settings.Kind != "haproxy" && (settings.Kind != "k8s_service" || runtime != "k8s")) ||
+			(settings.ExpectedRole != "" && settings.ExpectedRole != "primary" && settings.ExpectedRole != "standby") {
 			return RoutingSettings{}, ErrRoutingSettings
 		}
-	} else if !assets.IsPostgreSQLRuntime(runtime) || settings.Kind == "mysql_entry" || settings.ExpectedRole == "writable" ||
-		(settings.Kind == "k8s_service" && runtime != "k8s") {
+	} else if nativeEntryKinds[runtime] == "" && !assets.IsPostgreSQLRuntime(runtime) {
 		return RoutingSettings{}, ErrRoutingSettings
 	}
 	if settings.Kind == "" {

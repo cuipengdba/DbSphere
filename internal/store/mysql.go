@@ -79,7 +79,8 @@ func (s *Postgres) checkMySQL(ctx context.Context, id string, target collector.T
 	infra nativeInfraTarget, route RoutingSettings) (CheckResult, error) {
 	var entry collector.RouteProbe
 	var routeCheck sync.WaitGroup
-	if route.Kind == "mysql_entry" {
+	checkEntry := route.Kind != "" && route.Kind == nativeEntryKinds[target.Runtime]
+	if checkEntry {
 		routeCheck.Go(func() {
 			entryTarget := target
 			entryTarget.Host, entryTarget.Port, _ = assets.ParsePoolerEndpoint(route.Entry)
@@ -102,14 +103,20 @@ func (s *Postgres) checkMySQL(ctx context.Context, id string, target collector.T
 		metrics["adapter"] = snapshot.Report
 		metrics["collector"] = map[string]any{target.Runtime + "Status": "ok"}
 	}
-	if route.Kind == "mysql_entry" {
+	if checkEntry {
 		status := entry.Status
 		direct, _ := metrics["mysql"].(collector.MySQLMetrics)
+		entryKnown, directKnown := entry.ServerUUID != "", direct.ServerUUID != ""
+		sameBackend := entry.ServerUUID == direct.ServerUUID
+		if target.Runtime == assets.RuntimeMariaDB {
+			entryKnown, directKnown = entry.ServerID != 0, direct.ServerID != 0
+			sameBackend = entry.ServerID == direct.ServerID
+		}
 		if entry.Status == "ok" {
 			switch {
-			case entry.Role != "writable" || route.MatchDirect && direct.ServerUUID != "" && entry.ServerUUID != "" && direct.ServerUUID != entry.ServerUUID:
+			case entry.Role != "writable" || route.MatchDirect && entryKnown && directKnown && !sameBackend:
 				status = "misrouted"
-			case entry.ServerUUID == "" || route.MatchDirect && direct.ServerUUID == "":
+			case !entryKnown || route.MatchDirect && !directKnown:
 				status = "backend_unknown"
 			}
 		}
@@ -242,13 +249,13 @@ func recordGreatSQLGroupEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID 
 		map[string]any{"members": details.GroupMembers, "affectedGroupMembers": 0})
 }
 
-func recordMySQLRouteEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID string, metrics map[string]any, now time.Time) error {
+func recordNativeEntryEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID, engine, label, source string, metrics map[string]any, now time.Time) error {
 	route := object(metrics["routing"])
 	status := stringValue(route["status"])
 	if status != "ok" && status != "misrouted" && status != "unreachable" && status != "dns_error" {
 		return nil
 	}
-	const group = "mysql_ha_entry"
+	group := engine + "_ha_entry"
 	if status == "ok" {
 		// A different configured endpoint is not evidence that the old endpoint recovered.
 		var same bool
@@ -258,8 +265,8 @@ func recordMySQLRouteEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID str
 			return err
 		}
 	}
-	return recordEngineObservationEvent(ctx, tx, assetID, sampleID, now, group, "MySQL 写入口异常",
-		"MySQL read-only session through configured entry", status != "ok",
+	return recordEngineObservationEvent(ctx, tx, assetID, sampleID, now, group, label+" 写入口异常",
+		source, status != "ok",
 		map[string]any{"route": route}, map[string]any{"route": route})
 }
 

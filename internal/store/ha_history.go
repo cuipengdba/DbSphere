@@ -3,12 +3,15 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cuipengdba/dbsphere/internal/assets"
+	"github.com/jackc/pgx/v5"
 )
 
 type haPoint struct {
@@ -44,6 +47,9 @@ func haHistoryPoint(runtime string, sample sampleObservation) haPoint {
 	point.Entry, point.EntryStatus = stringValue(route["entry"]), stringValue(route["status"])
 	point.EntryRole, point.Backend = stringValue(probe["role"]), stringValue(probe["backend"])
 	point.BackendID = stringValue(probe["serverUuid"])
+	if serverID, ok := numeric(probe["serverId"]); ok && serverID > 0 {
+		point.BackendID = strconv.FormatUint(uint64(serverID), 10)
+	}
 	if sample.Status != "ok" && object(m["collector"])["pgStatus"] != "ok" {
 		return point
 	}
@@ -112,9 +118,12 @@ func haHistoryPoint(runtime string, sample sampleObservation) haPoint {
 				point.Conflict = point.ControlRole != "" && point.ControlRole != point.Role
 			}
 		}
-	case runtime == assets.RuntimeMySQL:
+	case runtime == assets.RuntimeMySQL || runtime == assets.RuntimeMariaDB:
 		details := object(m["mysql"])
 		point.Node = stringValue(details["serverUuid"])
+		if serverID, ok := numeric(details["serverId"]); runtime == assets.RuntimeMariaDB && ok && serverID > 0 {
+			point.Node = strconv.FormatUint(uint64(serverID), 10)
+		}
 		if flag, ok := details["serverReadOnly"].(bool); ok {
 			point.Role = "writable"
 			if flag {
@@ -138,6 +147,45 @@ func haHistoryPoint(runtime string, sample sampleObservation) haPoint {
 		}
 		if allApplied {
 			point.ReplayState = "caught_up"
+		}
+		if runtime == assets.RuntimeMariaDB {
+			point.ReplayScope, point.ReplayUnit = "mariadb_replication", "s"
+			allHealthy := len(channels) > 0 && details["replicationTruncated"] != true
+			var maxLag float64
+			for _, raw := range channels {
+				channel := object(raw)
+				lag, known := numeric(channel["lagSeconds"])
+				delay, configured := numeric(channel["configuredDelaySeconds"])
+				allHealthy = allHealthy && known && configured && channel["receiver"] == "ON" && channel["applier"] == "ON"
+				maxLag = max(maxLag, lag-delay)
+				if channel["receiver"] == "CONNECTING" {
+					point.ReplayState = "stopped"
+				}
+			}
+			if allHealthy {
+				point.setGap(maxLag)
+			}
+		}
+	case runtime == assets.RuntimeSQLServer:
+		detail := object(object(m["sqlserver"])["availability"])
+		point.Node = stringValue(detail["backend"])
+		point.Controller, point.Control = "Always On", stringValue(detail["group"])
+		point.ReplayUnit, point.ReplayScope = "KiB", "sqlserver_redo"
+		if point.Role != "standby" {
+			break
+		}
+		for _, raw := range list(detail["replicas"]) {
+			replica := object(raw)
+			if replica["local"] != true {
+				continue
+			}
+			point.setGap(replica["redoKb"])
+			if replica["suspended"] == true {
+				point.ReplayState = "paused"
+			} else if point.ReplayState == "caught_up" && !strings.HasPrefix(stringValue(replica["synchronization"]), "SYNCHRONIZ") {
+				point.ReplayState = ""
+			}
+			break
 		}
 	case runtime == assets.RuntimeDM8 || runtime == assets.RuntimeKingbase:
 		details := object(object(m[runtime])["ha"])
@@ -219,7 +267,7 @@ func (s *Postgres) haHistory(ctx context.Context, assetID string, params url.Val
 	), recent AS MATERIALIZED (
 		SELECT s.id,s.collected_at,s.status,s.metrics_json,a.runtime FROM samples s JOIN assets a ON a.id=s.asset_id
 		WHERE s.asset_id=$1 AND s.collected_at>=$2 AND s.collected_at<$3
-		AND a.runtime IN ('linux','k8s','managed','mysql','dm8','kingbase')
+		AND a.runtime IN ('linux','k8s','managed','mysql','mariadb','sqlserver','dm8','kingbase')
 		AND ($4='' OR a.organization_id::text=$4) AND ($5='' OR EXISTS(SELECT 1 FROM focus))
 		ORDER BY s.collected_at DESC,s.id DESC LIMIT 101
 	), evidence_refs AS MATERIALIZED (
@@ -230,6 +278,7 @@ func (s *Postgres) haHistory(ctx context.Context, assetID string, params url.Val
 		WHERE e.asset_id=$1 AND (e.ended_at IS NULL OR e.ended_at>=$2) AND e.started_at<$3
 		AND ev.observed_at>=$2 AND ev.observed_at<$3 AND ($5='' OR e.id=NULLIF($5,'')::uuid)
 		AND e.event_group IN ('availability','telemetry','replication','mysql_ha_entry','mysql_ha_replication',
+			'mariadb_ha_entry','mariadb_ha_replication','sqlserver_ha_entry','sqlserver_ha_replication',
 			'dm8_ha_role','dm8_ha_replication','dm8_ha_archive','kingbase_ha_role','kingbase_ha_replication','kingbase_ha_archive')
 		AND (ev.kind IN ('routing_observed','alert_firing','alert_recovered','collection_error','collection_recovered','recovery_verified')
 			OR ev.kind LIKE '%\_ha\_%' ESCAPE '\')
@@ -262,5 +311,33 @@ func (s *Postgres) haHistory(ctx context.Context, assetID string, params url.Val
 	for i := 0; i+1 < len(points) && i < 100; i++ {
 		points[i].Changes = haChanges(points[i+1], points[i])
 	}
-	return map[string]any{"from": from, "to": to, "truncated": len(points) > 100, "samples": points[:min(len(points), 100)]}, nil
+	truncated := len(points) > 100
+	points = points[:min(len(points), 100)]
+	result := map[string]any{"from": from, "to": to, "truncated": truncated, "samples": points}
+	if event == "" {
+		return result, nil
+	}
+	rows.Close()
+	var started time.Time
+	var ended *time.Time
+	err = s.pool.QueryRow(ctx, `SELECT e.started_at,e.ended_at FROM events e JOIN assets a ON a.id=e.asset_id
+		WHERE a.id=$1 AND e.id=$2 AND ($3='' OR a.organization_id::text=$3)`, assetID, event, OrganizationFromContext(ctx)).Scan(&started, &ended)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return result, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	samples, linked := 0, 0
+	for _, point := range points {
+		if point.At.Before(started) || ended != nil && point.At.After(*ended) {
+			continue
+		}
+		samples++
+		if len(point.Events) > 2 {
+			linked++
+		}
+	}
+	result["impact"] = map[string]any{"startedAt": started, "endedAt": ended, "samples": samples, "linkedSamples": linked}
+	return result, nil
 }

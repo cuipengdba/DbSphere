@@ -59,6 +59,7 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 | 兼容项 | 首次交付 | 采集范围 | 实库验收范围 |
 | --- | --- | --- | --- |
 | MariaDB Community Server 11.4 LTS | v4.10.0 | 只读采集实例标识、连接、InnoDB、SQL 指纹、复制线程状态及延迟。 | MariaDB 11.4.14 Linux x86_64，主库与异步副本。覆盖首采、权限收回和原资产复检、应用线程暂停和追平。 |
+| MariaDB 11.4 写入口 | v4.18.0 | 通过只读连接核对入口 `server_id` 与全局只读状态。 | Linux x86_64 两节点异步复制，写入口由隔离 TCP 转发器提供。 [接入与演练](HA_ENTRY.md#mariadb-114) |
 | GreatSQL 8.0 社区版 | v4.10.0 | 只读采集实例标识、连接、InnoDB、SQL 指纹和 MGR 成员状态。 | GreatSQL 8.0.32-27 Linux x86_64，三节点单主 MGR。覆盖主从角色识别、成员退出和重新入组。 |
 
 [接入权限与指标口径](MYSQL_FAMILY.md)
@@ -68,6 +69,7 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 | 兼容项 | 首次交付 | 采集范围 | 实库验收范围 |
 | --- | --- | --- | --- |
 | SQL Server 2022 自托管单实例 | v4.11.0 | TLS 身份、实例版本、会话请求与阻塞、事务日志空间及文件 I/O。 | Developer Edition CU28 `16.0.4325.4`，Ubuntu 22.04 Linux amd64 容器。覆盖 TLS 主机名校验、权限收回和恢复、事务阻塞与解除及 Chromium 证据回查。 |
+| SQL Server 2022 Always On 可用性组 | v4.18.0 | 核对入口落点、主备角色、可用性组身份、同步状态及重做队列。 | [接入、拓扑与演练范围](HA_ENTRY.md#sql-server-2022) |
 
 [SQL Server 2022 接入与权限](SQL_SERVER.md)
 

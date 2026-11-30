@@ -2,11 +2,11 @@
 
 **全域数据库智能运维管理平台**
 
-[![当前正式版 v4.17.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
+[![当前正式版 v4.18.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
 
 DbSphere 是面向数据库、缓存和 Kubernetes 控制面的开源运维工作台。在浏览器中查看各引擎和 Linux 指标，从异常图表进入问题事件，沿同一个事件 ID 查到根因候选、原始证据和恢复记录。
 
-**[快速开始](docs/QUICK_START.md)** · [下载 v4.17.0 一键离线包](https://github.com/cuipengdba/DbSphere/releases/tag/v4.17.0) · [部署手册](docs/OFFLINE_DEPLOYMENT.md) · [支持矩阵](#支持矩阵) · [试点验收](docs/PILOT_ACCEPTANCE.md) · [企业自托管](docs/ENTERPRISE_SUBSCRIPTION.md) · [版本说明](docs/RELEASE_NOTES_V4.17.0.md) · [4.x 路线图](docs/ROADMAP_V4.0_V4.20.md)
+**[快速开始](docs/QUICK_START.md)** · [下载 v4.18.0 一键离线包](https://github.com/cuipengdba/DbSphere/releases/tag/v4.18.0) · [部署手册](docs/OFFLINE_DEPLOYMENT.md) · [支持矩阵](#支持矩阵) · [试点验收](docs/PILOT_ACCEPTANCE.md) · [企业自托管](docs/ENTERPRISE_SUBSCRIPTION.md) · [版本说明](docs/RELEASE_NOTES_V4.18.0.md) · [4.x 路线图](docs/ROADMAP_V4.0_V4.20.md)
 
 ## 支持矩阵
 
@@ -17,8 +17,10 @@ DbSphere 是面向数据库、缓存和 Kubernetes 控制面的开源运维工�
 | PostgreSQL 日志持续接入 | v3.15.0 新增 | 按文件代次和确认偏移接收日志。PG18.7 实测 JSON Lines 增量接入、续传和事件内 SQL 复测。 |
 | MySQL | 8.4 LTS | InnoDB 缓冲池、事务等待、SQL 指纹及复制通道。 |
 | MariaDB | 11.4 LTS · v4.10.0 新增 | 连接、InnoDB、SQL 指纹及两节点异步复制。实测 11.4.14。 |
+| [MariaDB 写入口](docs/HA_ENTRY.md#mariadb-114) | MariaDB 11.4 LTS · v4.18.0 新增 | 只读入口探测、实际 `server_id`、可写状态和复制追平。 |
 | GreatSQL | 8.0 社区版 · v4.10.0 新增 | 连接、InnoDB、SQL 指纹、MGR 成员状态和角色。实测 8.0.32-27。 |
 | SQL Server | 2022 自托管单实例 · v4.11.0 新增 | TLS、会话等待与阻塞、事务日志空间和文件 I/O。实测 Developer CU28 `16.0.4325.4`。 |
+| [SQL Server Always On](docs/HA_ENTRY.md#sql-server-2022) | SQL Server 2022 · v4.18.0 新增 | 监听器实际后端、可用性组身份、主备角色、同步及重做队列。 |
 | [Oracle Database](docs/ORACLE.md) | 19c 自托管 Linux 单实例 · v4.12.0 新增 | TCPS、PDB 身份、事务锁阻塞、永久表空间及文件 I/O。实测 Oracle Autonomous Database Free 的 19c `19.33.0.1.0`。 |
 | [OceanBase](docs/OCEANBASE.md) | 社区版 4.3.5 LTS MySQL 模式 · v4.13.0 新增 | 按租户观测请求、慢请求、会话与资源单元，关联采集缺口和同一事件的恢复证据。 |
 | [TiDB](docs/TIDB.md) | 8.5 LTS | MySQL 协议接入，采集 SQL 性能、事务等待，以及 PD 与 TiKV 拓扑身份、存储状态及同期指标。 |
