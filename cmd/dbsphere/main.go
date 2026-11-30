@@ -251,6 +251,7 @@ func run(log *slog.Logger) error {
 	}
 	pg.ConfigureRDS(rdsCollector)
 	pg.ConfigureRetention(cfg.SampleDays, cfg.EventDays)
+	pg.ConfigureCollectionLimits(cfg.CollectEngineLimits, cfg.CollectSiteLimits)
 	notifyConfig, err := notify.Load()
 	if err != nil {
 		return err

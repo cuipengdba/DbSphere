@@ -72,6 +72,13 @@ func (s *Postgres) ClaimCollectionJobs(ctx context.Context, interval time.Durati
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if len(s.collectionEngineLimits) > 0 || len(s.collectionSiteLimits) > 0 {
+		// Serialize budget admission across replicas. A fresh statement sees the
+		// leases issued by the preceding transaction after the lock is acquired.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1644180019)`); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO collection_jobs(asset_id,due_at)
 		SELECT a.id,coalesce(a.last_sample_at+make_interval(secs=>$1),a.created_at)
 		FROM assets a WHERE a.runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','dm8','kingbase','opengauss','redis','etcd')
@@ -81,18 +88,35 @@ func (s *Postgres) ClaimCollectionJobs(ctx context.Context, interval time.Durati
 		ON CONFLICT(asset_id) DO NOTHING`, int(interval.Seconds())); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `WITH eligible AS (
-		SELECT j.asset_id,j.due_at,row_number() OVER (PARTITION BY CASE WHEN a.runtime IN ('linux','k8s','managed')
-			THEN 'postgres' ELSE a.runtime END ORDER BY j.due_at,j.asset_id) AS source_slot
+	rows, err := tx.Query(ctx, `WITH local_jobs AS (
+		SELECT j.asset_id,j.due_at,j.lease_until,j.isolated,
+			CASE WHEN a.runtime IN ('linux','k8s','managed') THEN 'postgres' ELSE a.runtime END AS engine,
+			coalesce((SELECT min(substr(tag,6)) FROM unnest(a.tags) AS tag
+				WHERE tag ~ '^site:[a-z0-9][a-z0-9._-]{0,62}$'),'local') AS site
 		FROM collection_jobs j JOIN assets a ON a.id=j.asset_id
-		WHERE j.due_at<=now() AND (j.lease_until IS NULL OR j.lease_until<=now())
-		AND a.runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','dm8','kingbase','opengauss','redis','etcd')
+		WHERE a.runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','dm8','kingbase','opengauss','redis','etcd')
 		AND a.remote_site=''
+	), active_engines AS (
+		SELECT engine,count(*) AS active_count FROM local_jobs WHERE lease_until>statement_timestamp() GROUP BY engine
+	), active_sites AS (
+		SELECT site,count(*) AS active_count FROM local_jobs WHERE lease_until>statement_timestamp() GROUP BY site
+	), eligible AS (
+		SELECT j.asset_id,j.due_at,j.engine,j.site,
+			row_number() OVER (PARTITION BY j.engine ORDER BY j.due_at,j.asset_id) AS source_slot,
+			row_number() OVER (PARTITION BY j.site ORDER BY j.due_at,j.asset_id) AS site_slot,
+			($5::jsonb->>j.engine)::int-coalesce(ae.active_count,0) AS engine_slots,
+			($6::jsonb->>j.site)::int-coalesce(ast.active_count,0) AS site_slots
+		FROM local_jobs j LEFT JOIN active_engines ae ON ae.engine=j.engine LEFT JOIN active_sites ast ON ast.site=j.site
+		WHERE j.due_at<=statement_timestamp() AND (j.lease_until IS NULL OR j.lease_until<=statement_timestamp())
 		AND ($4::int=0 OR j.isolated=($4=2))
+		AND (($5::jsonb->>j.engine)::int>coalesce(ae.active_count,0) OR $5::jsonb->>j.engine IS NULL)
+		AND (($6::jsonb->>j.site)::int>coalesce(ast.active_count,0) OR $6::jsonb->>j.site IS NULL)
 	), ready AS (
 		SELECT j.asset_id,j.lease_token,j.lease_replica_id,j.lease_until FROM eligible e JOIN collection_jobs j ON j.asset_id=e.asset_id
-		WHERE j.due_at<=now() AND (j.lease_until IS NULL OR j.lease_until<=now())
+		WHERE j.due_at<=statement_timestamp() AND (j.lease_until IS NULL OR j.lease_until<=statement_timestamp())
 		AND ($4::int=0 OR j.isolated=($4=2))
+		AND (e.source_slot<=e.engine_slots OR e.engine_slots IS NULL)
+		AND (e.site_slot<=e.site_slots OR e.site_slots IS NULL)
 		ORDER BY e.source_slot,e.due_at,e.asset_id LIMIT $1 FOR UPDATE OF j SKIP LOCKED
 	), claimed AS (
 		UPDATE collection_jobs j SET lease_token=gen_random_uuid(),
@@ -110,7 +134,7 @@ func (s *Postgres) ClaimCollectionJobs(ctx context.Context, interval time.Durati
 			previous_token IS NOT NULL,isolated FROM claimed
 		RETURNING asset_id,id,due_at,claimed_at,isolated
 	) SELECT asset_id::text,id::text,due_at,claimed_at,isolated FROM logged`,
-		limit, collectionLeaseSeconds, s.platformReplicaID, lane)
+		limit, collectionLeaseSeconds, s.platformReplicaID, lane, s.collectionEngineLimits, s.collectionSiteLimits)
 	if err != nil {
 		return nil, err
 	}

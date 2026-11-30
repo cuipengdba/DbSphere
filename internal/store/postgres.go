@@ -27,6 +27,8 @@ type Postgres struct {
 	containerStorage              collector.ContainerStorageConfig
 	rdsCollector                  *collector.RDSCollector
 	openBao                       *security.OpenBao
+	collectionEngineLimits        map[string]int
+	collectionSiteLimits          map[string]int
 }
 
 // ConfigureOpenBao is called before starting collectors and the HTTP server.
@@ -40,6 +42,11 @@ func (s *Postgres) ConfigureRDS(collector *collector.RDSCollector) { s.rdsCollec
 
 // SetPlatformReplica records the local collector identity before starting workers.
 func (s *Postgres) SetPlatformReplica(id string) { s.platformReplicaID = id }
+
+// ConfigureCollectionLimits is called once before starting scheduled collectors.
+func (s *Postgres) ConfigureCollectionLimits(engine, site map[string]int) {
+	s.collectionEngineLimits, s.collectionSiteLimits = engine, site
+}
 
 // ConfigureRetention is called once before the HTTP server starts. Zero means
 // that historical samples or events are kept indefinitely.

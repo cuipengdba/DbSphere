@@ -85,11 +85,20 @@ func incidentCollectionGaps(samples map[string]sampleObservation) []incidentColl
 func (s *Postgres) CollectionHealth(ctx context.Context, interval int) (any, error) {
 	rows, err := s.queryJSON(ctx, `WITH fleet AS (
 		SELECT a.organization_id,o.name AS organization,a.runtime,a.last_sample_at,j.*,
-		coalesce(j.last_engine,CASE WHEN a.runtime IN ('linux','k8s','managed') THEN 'postgres' ELSE a.runtime END) AS engine
+		coalesce(j.last_engine,CASE WHEN a.runtime IN ('linux','k8s','managed') THEN 'postgres' ELSE a.runtime END) AS engine,
+		coalesce(nullif(a.remote_site,''),(SELECT min(substr(tag,6)) FROM unnest(a.tags) AS tag
+			WHERE tag ~ '^site:[a-z0-9][a-z0-9._-]{0,62}$'),'local') AS site,
+		CASE WHEN a.runtime IN ('linux','k8s','managed') THEN 'postgres' ELSE a.runtime END AS budget_engine,
+		a.remote_site<>'' AS remote
 		FROM assets a JOIN organizations o ON o.id=a.organization_id LEFT JOIN collection_jobs j ON j.asset_id=a.id
 		WHERE a.runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','dm8','kingbase','opengauss','redis','etcd') AND ($2::uuid IS NULL OR a.organization_id=$2)
 	) SELECT jsonb_build_object(
 		'organizationId',j.organization_id,'organization',j.organization,'source',j.runtime,'engine',j.engine,
+		'site',j.site,'remote',j.remote,
+		'engineLimit',CASE WHEN NOT j.remote THEN ($3::jsonb->>j.budget_engine)::int END,
+		'siteLimit',CASE WHEN NOT j.remote THEN ($4::jsonb->>j.site)::int END,
+		'completedTargets',count(*) FILTER (WHERE j.last_finished_at IS NOT NULL),
+		'successfulTargets',count(*) FILTER (WHERE j.last_outcome='ok'),
 		'targets',count(*),'isolated',count(*) FILTER (WHERE j.isolated),
 		'backoff',count(*) FILTER (WHERE j.failures>0 AND j.due_at>now()),
 		'overdue',count(*) FILTER (WHERE j.due_at<now()-make_interval(secs=>$1) AND (j.lease_until IS NULL OR j.lease_until<=now())),
@@ -104,9 +113,9 @@ func (s *Postgres) CollectionHealth(ctx context.Context, interval int) (any, err
 		'queueP95Ms',percentile_disc(0.95) WITHIN GROUP (ORDER BY j.last_queue_ms),
 		'queryP95Ms',percentile_disc(0.95) WITHIN GROUP (ORDER BY j.last_query_ms),
 		'storeP95Ms',percentile_disc(0.95) WITHIN GROUP (ORDER BY j.last_store_ms))
-		FROM fleet j GROUP BY j.organization_id,j.organization,j.engine,j.runtime
-		ORDER BY j.organization,j.organization_id,j.engine,j.runtime`,
-		interval, nullable(OrganizationFromContext(ctx)))
+		FROM fleet j GROUP BY j.organization_id,j.organization,j.engine,j.runtime,j.site,j.budget_engine,j.remote
+		ORDER BY j.organization,j.organization_id,j.site,j.engine,j.runtime`,
+		interval, nullable(OrganizationFromContext(ctx)), s.collectionEngineLimits, s.collectionSiteLimits)
 	return map[string]any{"groups": rows, "freshnessSeconds": 2 * interval}, err
 }
 

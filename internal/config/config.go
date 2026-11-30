@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cuipengdba/dbsphere/internal/assets"
 	"github.com/cuipengdba/dbsphere/internal/collectorstate"
 	"github.com/cuipengdba/dbsphere/internal/security"
 )
@@ -31,6 +33,9 @@ type Config struct {
 	TraceDays        int
 	SampleDays       int
 	EventDays        int
+
+	CollectEngineLimits map[string]int
+	CollectSiteLimits   map[string]int
 }
 
 func Load() (Config, error) {
@@ -115,6 +120,16 @@ func Load() (Config, error) {
 		return Config{}, errors.New("DBSPHERE_ENABLE_GO_COLLECTOR must be true or false")
 	}
 	autoCollect := collectorFlag == "true"
+	engineLimits, err := collectionLimits("DBSPHERE_COLLECT_ENGINE_LIMITS", func(key string) bool {
+		return key == "postgres" || assets.IsSupportedRuntime(key) && key != "linux" && key != "k8s" && key != "managed"
+	})
+	if err != nil {
+		return Config{}, err
+	}
+	siteLimits, err := collectionLimits("DBSPHERE_COLLECT_SITE_LIMITS", collectionSitePattern.MatchString)
+	if err != nil {
+		return Config{}, err
+	}
 	otlpToken := os.Getenv("DBSPHERE_OTLP_TOKEN")
 	if otlpToken != "" && len(otlpToken) < 32 {
 		return Config{}, errors.New("DBSPHERE_OTLP_TOKEN must contain at least 32 characters")
@@ -144,6 +159,24 @@ func Load() (Config, error) {
 		DatabaseURL: url, MasterKey: key, AdminPass: password, DockerLocalSetup: dockerSetup == "true", ViewerPass: viewer, ApproverPass: approver,
 		ViewerAssetIDs: viewerAssetIDs,
 		AutoCollect:    autoCollect, CollectEvery: interval, CollectWorkers: workers,
+		CollectEngineLimits: engineLimits, CollectSiteLimits: siteLimits,
 		OTLPToken: otlpToken, TraceDays: traceDays,
 		SampleDays: sampleDays, EventDays: eventDays}, nil
+}
+
+var collectionSitePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
+
+func collectionLimits(name string, validKey func(string) bool) (map[string]int, error) {
+	limits := map[string]int{}
+	if raw := os.Getenv(name); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &limits); err != nil || limits == nil || len(limits) > 100 {
+			return nil, errors.New(name + " must be a JSON object of at most 100 collection limits")
+		}
+	}
+	for key, value := range limits {
+		if !validKey(key) || value < 1 || value > 100 {
+			return nil, errors.New(name + " contains an invalid key or a limit outside 1–100")
+		}
+	}
+	return limits, nil
 }

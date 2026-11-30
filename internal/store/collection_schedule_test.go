@@ -6,11 +6,86 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cuipengdba/dbsphere/internal/assets"
 )
+
+func TestCollectionBudgetsApplyAcrossReplicas(t *testing.T) {
+	dsn := os.Getenv("DBSPHERE_TEST_PG18_URL")
+	if dsn == "" {
+		t.Skip("PostgreSQL 18 monitoring store is required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	first, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(first.Close)
+	second, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	for _, pg := range []*Postgres{first, second} {
+		pg.ConfigureCollectionLimits(map[string]int{"postgres": 1}, map[string]int{"budget-east": 1})
+	}
+	insert := func(runtime, site string, offset int) string {
+		t.Helper()
+		var id string
+		if err := first.pool.QueryRow(ctx, `INSERT INTO assets
+			(id,name,host,port,database_name,username,password_enc,ssl_mode,runtime,tags,created_at)
+			VALUES(gen_random_uuid(),$1,'127.0.0.1',$2,'test','monitor','unused','disable',$3,ARRAY[$4::text],now()+make_interval(secs=>$5))
+			RETURNING id::text`, runtime+site, 4000+offset, runtime, "site:"+site, offset).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { first.DeleteAsset(context.Background(), id) })
+		return id
+	}
+	pgEast := insert("linux", "budget-east", -400)
+	pgWest := insert("managed", "budget-west", -300)
+	redisEast := insert("redis", "budget-east", -200)
+	redisWest := insert("redis", "budget-west", -100)
+	var wg sync.WaitGroup
+	claimed := make([][]CollectionLease, 2)
+	claimErrors := make([]error, 2)
+	for i, pg := range []*Postgres{first, second} {
+		wg.Go(func() {
+			claimed[i], claimErrors[i] = pg.ClaimCollectionJobs(ctx, time.Minute, 10, CollectionAny)
+		})
+	}
+	wg.Wait()
+	var held int
+	for i, jobs := range claimed {
+		if claimErrors[i] != nil {
+			t.Fatal(claimErrors[i])
+		}
+		for _, job := range jobs {
+			switch job.AssetID {
+			case pgEast, redisWest:
+				held++
+			case pgWest, redisEast:
+				t.Fatalf("claimed asset beyond its engine or site budget: %s", job.AssetID)
+			}
+		}
+	}
+	if held != 2 {
+		t.Fatalf("expected the unblocked site and engine to both run: %v", claimed)
+	}
+	if _, err := first.pool.Exec(ctx, `UPDATE collection_jobs SET lease_until=now()-interval '1 second' WHERE asset_id=$1`, pgEast); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := second.ClaimCollectionJobs(ctx, time.Minute, 10, CollectionAny)
+	if err != nil || len(jobs) != 1 || jobs[0].AssetID != pgEast {
+		t.Fatalf("expired lease did not release its budget for takeover: %v %v", jobs, err)
+	}
+	if _, err := first.CollectionHealth(ctx, 60); err != nil {
+		t.Fatalf("read site budgets from collector health: %v", err)
+	}
+}
 
 func TestCollectionLeaseTakeoverFencesSamplesAndRetries(t *testing.T) {
 	dsn := os.Getenv("DBSPHERE_TEST_PG18_URL")

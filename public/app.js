@@ -3703,7 +3703,7 @@ function renderCollectorStatus(status) {
       const ms = (value, count) => value == null ? '待采样' : `${value} ms · ${count} 个实例`;
       for (const group of coverage.groups) {
         const card = cell('article', '', 'collector-fleet-card');
-        const name = [engines[group.engine] || group.engine, runtimes[group.source], group.organization].filter(Boolean).join(' · ');
+        const name = [engines[group.engine] || group.engine, runtimes[group.source], group.site, group.organization].filter(Boolean).join(' · ');
         const ratio = cell('progress', ''); ratio.max = group.targets; ratio.value = group.fresh;
         ratio.setAttribute('aria-label', `${name} 近期采样覆盖`);
         card.append(cell('h4', name), cell('strong', `${group.fresh} / ${group.targets} 近期成功`), ratio,
@@ -3712,6 +3712,12 @@ function renderCollectorStatus(status) {
           importTable(['最近时延','P95'], [['排队',ms(group.queueP95Ms,group.timedTargets)],['目标查询',ms(group.queryP95Ms,group.queryTargets)],
             ['PG18 写入事务',ms(group.storeP95Ms,group.storeTargets)]]),
           cell('small', `最新样本 ${formatTime(group.latestSampleAt)}`));
+        if (!group.remote && group.completedTargets != null) {
+          const status = group.completedTargets
+            ? `最近已完成采集成功 ${group.successfulTargets}/${group.completedTargets}` : '等待已完成的采集';
+          card.append(cell('p', status), cell('p',
+            `引擎并发上限 ${group.engineLimit ?? '默认'} · 站点并发上限 ${group.siteLimit ?? '默认'}`));
+        }
         cards.append(card);
       }
       if (cards.children.length) report.append(cards);
