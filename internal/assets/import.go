@@ -84,6 +84,8 @@ func ParseImport(request ImportRequest) ([]Declaration, error) {
 				if item.Database == "be" {
 					item.Port = 8040
 				}
+			case RuntimeGBase:
+				item.Port = 5258
 			}
 			if item.Port == 0 {
 				item.Port = 5432
@@ -109,6 +111,8 @@ func ParseImport(request ImportRequest) ([]Declaration, error) {
 				item.Database = "default"
 			case RuntimeDoris:
 				item.Database = "fe"
+			case RuntimeGBase:
+				// Require an explicit database so segment capacity has a defined scope.
 			case RuntimeOracle:
 				// The service name is site-specific. Validation requires it explicitly.
 			default:

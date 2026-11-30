@@ -169,6 +169,7 @@ func describeReadiness(sample readinessSample, runtime string) []readinessCheck 
 			"mongodbServerStatus", "mongodbCache", "mongodbReplicaStatus", "mongodbReplicaIdentity",
 			"clickhouseTopology", "clickhouseDisks", "clickhouseParts", "clickhouseMerges", "clickhouseReplication", "clickhouseQueries",
 			"dorisMetrics", "dorisStorage",
+			"gbaseNodes", "gbaseSessions", "gbaseCapacity",
 			"etcdHealth", "etcdRaft", "etcdMembers", "etcdMetrics", "etcdAPIServer":
 			switch signal["status"] {
 			case "ok", "inactive":

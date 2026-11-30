@@ -35,6 +35,16 @@ func TestEntitlementUsageExpansionAndRenewalPG18(t *testing.T) {
 	if err != nil || state.Status != "awaiting_license" || state.AssetCount != 0 || state.SiteCount != 0 {
 		t.Fatalf("expected an empty unlicensed deployment: %+v %v", state, err)
 	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := pg.pool.Exec(cleanup, `DELETE FROM assets WHERE name IN ('east fixture','local fixture','expired fixture','over capacity');
+			DELETE FROM managed_sites WHERE site IN ('east','west');
+			UPDATE deployment_entitlement SET document='',sequence=0,latest_use=NULL,installed_at=NULL,installed_by=NULL WHERE singleton`)
+		if err != nil {
+			t.Errorf("clean entitlement fixtures: %v", err)
+		}
+	}()
 	now := time.Now().UTC()
 	issue := func(sequence int64, assets, sites int, from, to time.Time) []byte {
 		t.Helper()

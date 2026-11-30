@@ -649,6 +649,7 @@ function assetRuntimeLabel(asset) {
   if (asset.runtime === 'mongodb') return 'MongoDB 8.0';
   if (asset.runtime === 'clickhouse') return 'ClickHouse 26.8';
   if (asset.runtime === 'doris') return 'Apache Doris 3.x';
+  if (asset.runtime === 'gbase') return 'GBase 8a V9';
   if (asset.runtime === 'sqlserver') return 'SQL Server 2022';
   if (asset.runtime === 'oracle') return 'Oracle Database 19c';
   if (asset.runtime === 'oceanbase') return 'OceanBase 4.3.5';
@@ -800,7 +801,7 @@ function attachCollectionHistory(detail, assetID) {
 
 const mysqlFamilyNames = { mysql: 'MySQL', mariadb: 'MariaDB', greatsql: 'GreatSQL' };
 const isMySQLFamily = runtime => Object.hasOwn(mysqlFamilyNames, runtime);
-const engineDiagnosisNames = { ...mysqlFamilyNames, sqlserver: 'SQL Server', oracle: 'Oracle', oceanbase: 'OceanBase', tidb: 'TiDB', mongodb: 'MongoDB', clickhouse: 'ClickHouse', doris: 'Apache Doris', redis: 'Redis', etcd: 'etcd' };
+const engineDiagnosisNames = { ...mysqlFamilyNames, sqlserver: 'SQL Server', oracle: 'Oracle', oceanbase: 'OceanBase', tidb: 'TiDB', mongodb: 'MongoDB', clickhouse: 'ClickHouse', doris: 'Apache Doris', gbase: 'GBase 8a', redis: 'Redis', etcd: 'etcd' };
 
 function attachEngineDiagnosis(detail, asset) {
   if (!pg18Store) return;
@@ -850,6 +851,17 @@ function renderEngineDiagnosisSample(engine, sample) {
     if (metrics.role === 'be') table('BE 存储', ['路径', '容量', '可用'], metrics.disks?.map(row => [
       row.path, mib(row.sizeBytes), mib(row.freeBytes)
     ]), signals.get('dorisStorage') || signals.get('dorisMetrics'));
+  } else if (engine === 'gbase') {
+    table('计算节点', ['节点', '地址', '状态', '数据状态'], metrics.nodes?.map(row => [
+      row.name || row.id, row.address, row.state, row.dataState
+    ]), signals.get('gbaseNodes'));
+    if (metrics.nodesCapped) block.append(cell('p', '样本保留前 64 个节点。', 'hint'));
+    table('协调节点可见会话', ['可见', '活跃'], metrics.sessions && [[
+      reading(metrics.sessions.visible), reading(metrics.sessions.active)
+    ]], signals.get('gbaseSessions'));
+    table('当前库可见分片容量', ['分片记录', '数据占用'], metrics.capacity && [[
+      reading(metrics.capacity.segmentRows), mib(metrics.capacity.dataBytes)
+    ]], signals.get('gbaseCapacity'));
   } else if (engine === 'mongodb') {
     if (sample.adapterRole === 'standalone') {
       block.append(cell('p', '独立实例。副本集观测不适用。', 'hint'));
@@ -1618,7 +1630,7 @@ function renderAssets(assets, summary = '') {
     }
     const version = isMySQLFamily(asset.runtime) ? (asset.versionNum ? `${mysqlFamilyNames[asset.runtime]} ${Math.floor(asset.versionNum / 10000)}.${Math.floor(asset.versionNum / 100) % 100}.${asset.versionNum % 100}` : `${mysqlFamilyNames[asset.runtime]} 待识别`)
       : ['redis','etcd'].includes(asset.runtime) ? (asset.versionNum ? `${assetRuntimeLabel(asset)} ${Math.floor(asset.versionNum / 10000)}.${Math.floor(asset.versionNum / 100) % 100}.${asset.versionNum % 100}` : `${assetRuntimeLabel(asset)} 待识别`)
-      : ['dm8','kingbase','opengauss','sqlserver','oracle','oceanbase','tidb', 'mongodb', 'clickhouse', 'doris'].includes(asset.runtime) ? assetRuntimeLabel(asset)
+      : ['dm8','kingbase','opengauss','sqlserver','oracle','oceanbase','tidb', 'mongodb', 'clickhouse', 'doris', 'gbase'].includes(asset.runtime) ? assetRuntimeLabel(asset)
         : `PG ${asset.versionNum ? Math.floor(asset.versionNum / 10000) : '待识别'}${asset.pg14Eol ? ' · EOL' : ''}`;
     info.append(cell('small', `${version} · ${formatTime(asset.lastSampleAt)}`));
     const actions = document.createElement('div'); actions.className = 'actions';
@@ -1664,6 +1676,7 @@ const readinessLabels = {
   clickhouseTopology: 'ClickHouse 拓扑', clickhouseDisks: 'ClickHouse 磁盘', clickhouseParts: 'ClickHouse 活跃片段',
   clickhouseMerges: 'ClickHouse 合并', clickhouseReplication: 'ClickHouse 副本队列', clickhouseQueries: 'ClickHouse 查询日志',
   dorisMetrics: 'Doris 组件指标', dorisStorage: 'Doris BE 存储',
+  gbaseNodes: 'GBase 计算节点', gbaseSessions: 'GBase 可见会话', gbaseCapacity: 'GBase 分片容量',
   oceanbaseNodes: 'OceanBase 共享节点', oceanbaseCluster: 'OceanBase 集群身份',
   server: '实例身份', redisCounters: 'Redis 原生指标', slowCommands: '慢命令', slots: '槽位状态', shards: '分片', sentinel: 'Sentinel 主节点组',
   etcdHealth: 'etcd 健康探测', etcdRaft: 'Raft 状态', etcdMembers: '成员列表', etcdMetrics: '原生指标', etcdAPIServer: 'Kubernetes API Server',
@@ -1795,7 +1808,7 @@ async function showAsset(id, layer, background = false) {
   if (!valid()) return;
   const changePanel = () => window.DbSphereChangeGovernance.create(asset,
     new URLSearchParams(window.location.hash.split('?')[1]).get('change'), {api, role:currentRole, formatTime});
-  if (['sqlserver', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris'].includes(asset.runtime)) {
+  if (['sqlserver', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'gbase'].includes(asset.runtime)) {
     const current = samples[0]?.collectedAt === asset.lastSampleAt ? samples[0] : null;
     const metrics = current?.metrics?.[asset.runtime];
     detail.replaceChildren(cell('h3', asset.name), cell('p', `${asset.host}:${asset.port}/${asset.database}`));
@@ -4057,7 +4070,7 @@ function setupAssetImport() {
     return '#sample?' + new URLSearchParams({asset: assetId, sample: sampleId, return: `assets?batch=${batch.id}`});
   }
   function acceptanceSummary(includeNames) {
-    const runtimes = ['linux', 'k8s', 'managed', 'mysql', 'mariadb', 'greatsql', 'sqlserver', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'dm8', 'kingbase', 'opengauss', 'redis', 'etcd'];
+    const runtimes = ['linux', 'k8s', 'managed', 'mysql', 'mariadb', 'greatsql', 'sqlserver', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'gbase', 'dm8', 'kingbase', 'opengauss', 'redis', 'etcd'];
     const buildReport = (item, report) => {
       if (!report) return null;
       const result = {
@@ -4291,7 +4304,7 @@ function setupAssetImport() {
 
 setupAssetImport();
 
-function databaseRuntimeGroup(runtime) { return isMySQLFamily(runtime) || ['dm8','kingbase','opengauss','redis','etcd','sqlserver','oracle','oceanbase','tidb', 'mongodb', 'clickhouse', 'doris'].includes(runtime) ? runtime : 'postgres'; }
+function databaseRuntimeGroup(runtime) { return isMySQLFamily(runtime) || ['dm8','kingbase','opengauss','redis','etcd','sqlserver','oracle','oceanbase','tidb', 'mongodb', 'clickhouse', 'doris', 'gbase'].includes(runtime) ? runtime : 'postgres'; }
 
 function editAsset(asset) {
   editingAsset = asset.id;
@@ -4335,7 +4348,7 @@ function resetEdit() {
   $('asset-integrations').open = false;
 }
 
-const replayLayers = { app: '应用 Trace', entry: '入口探测', storage: '容器与存储', postgres: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB', greatsql: 'GreatSQL', sqlserver: 'SQL Server', oracle: 'Oracle', oceanbase: 'OceanBase', tidb: 'TiDB', mongodb: 'MongoDB', clickhouse: 'ClickHouse', doris: 'Apache Doris', dm8: '达梦 DM8', kingbase: '金仓 V9', opengauss: 'openGauss', redis: 'Redis', etcd: 'etcd', sql: 'SQL', linux: 'Linux', k8s: 'Kubernetes', replication: '复制与高可用', notification: '通知投递',
+const replayLayers = { app: '应用 Trace', entry: '入口探测', storage: '容器与存储', postgres: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB', greatsql: 'GreatSQL', sqlserver: 'SQL Server', oracle: 'Oracle', oceanbase: 'OceanBase', tidb: 'TiDB', mongodb: 'MongoDB', clickhouse: 'ClickHouse', doris: 'Apache Doris', gbase: 'GBase 8a', dm8: '达梦 DM8', kingbase: '金仓 V9', opengauss: 'openGauss', redis: 'Redis', etcd: 'etcd', sql: 'SQL', linux: 'Linux', k8s: 'Kubernetes', replication: '复制与高可用', notification: '通知投递',
   pooler: 'PgBouncer', response: '处置', ai: 'AI 辅助' };
 const replayStrength = { direct: '直接证据', correlated: '时间相关', conflict: '标识不符', insufficient: '证据不足', record: '事件记录' };
 const replayKinds = { trace_span: '应用 Span', event_started: '事件开始', event_ended: '事件关闭', alert_firing: '告警触发', alert_recovered: '告警恢复',
@@ -4680,7 +4693,7 @@ function investigationPanel(event, replay, analysis, scope, grafanaLink, impact)
   panel.append(grid);
   const phases = [['before', '故障前'], ['during', '触发时'], ['peak', '峰值'], ['after', '恢复后']];
   const layers = [['all', '全部'], ['app', '应用'], ['pooler', '入口与连接池'], ['postgres', '数据库'], ['infra', 'Linux / Kubernetes'], ['storage', '容器 / 磁盘 / PVC']];
-  const layerKeys = {app: ['app'], pooler: ['entry', 'pooler'], postgres: ['postgres', 'mysql', 'mariadb', 'greatsql', 'sqlserver', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'dm8', 'kingbase', 'opengauss', 'redis', 'sql', 'replication'], infra: ['linux', 'k8s', 'etcd'], storage: ['storage']};
+  const layerKeys = {app: ['app'], pooler: ['entry', 'pooler'], postgres: ['postgres', 'mysql', 'mariadb', 'greatsql', 'sqlserver', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'gbase', 'dm8', 'kingbase', 'opengauss', 'redis', 'sql', 'replication'], infra: ['linux', 'k8s', 'etcd'], storage: ['storage']};
   const comparisons = new Map((replay.comparison || []).map(row => [row.phase, row]));
   if (replay.peak) comparisons.set('peak', replay.peak);
   const graph = analysis.graph || { nodes: [], edges: [] };
@@ -5893,7 +5906,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
     cell('small', `事件 ID ${event.id}`));
   if (['availability', 'replication'].includes(event.eventGroup) || /_ha_/.test(event.eventGroup || '')) {
     const asset = allAssets.find(item => item.id === event.assetId);
-    if (!asset || !['greatsql', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'redis', 'etcd'].includes(asset.runtime)) summary.append(haHistoryLink(event.assetId, event));
+    if (!asset || !['greatsql', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'gbase', 'redis', 'etcd'].includes(asset.runtime)) summary.append(haHistoryLink(event.assetId, event));
   }
   const memberCount = new Set(impact?.members?.map(member => member.assetId)).size;
   const services = analysis.traceCoverage?.serviceImpact?.filter(service => service.errorTraces > 0).length || 0;
@@ -5912,7 +5925,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
   }
   let grafanaLink = null;
   if (integrations?.grafana && !/^(sqlserver|oracle|oceanbase|tidb|mongodb|clickhouse|doris)_/.test(event.kind || '') &&
-      !allAssets.some(item => item.id === event.assetId && ['sqlserver', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris'].includes(item.runtime))) {
+      !allAssets.some(item => item.id === event.assetId && ['sqlserver', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'gbase'].includes(item.runtime))) {
     const asset = allAssets.find(item => item.id === event.assetId);
     const mysql = isMySQLFamily(asset?.runtime) || /^(mysql|mariadb|greatsql)_/.test(event.kind || '');
     const dm8 = asset?.runtime === 'dm8' || event.kind?.startsWith('dm8');
@@ -6927,6 +6940,7 @@ $('runtime').addEventListener('change', (event) => {
   const mongo = event.target.value === 'mongodb';
   const clickhouse = event.target.value === 'clickhouse';
   const doris = event.target.value === 'doris';
+  const gbase = event.target.value === 'gbase';
   const dm8 = event.target.value === 'dm8';
   const kingbase = event.target.value === 'kingbase';
   const opengauss = event.target.value === 'opengauss';
@@ -6939,8 +6953,8 @@ $('runtime').addEventListener('change', (event) => {
   event.target.dataset.previousRuntime = event.target.value;
   const form = $('asset-form');
   if (!editingAsset && previousEngine !== nextEngine) {
-    const ports = {postgres:'5432', mysql:'3306', mariadb:'3306', greatsql:'3306', dm8:'5236', kingbase:'54321', opengauss:'5432', redis:'6379', etcd:'2379', sqlserver:'1433', oracle:'2484', oceanbase:'2881', tidb:'4000', mongodb:'27017', clickhouse:'8443', doris:'8030'};
-    const names = {postgres:'postgres', mysql:'', mariadb:'', greatsql:'', dm8:'DAMENG', kingbase:'test', opengauss:'postgres', redis:'0', etcd:'etcd', sqlserver:'master', oracle:'', oceanbase:'oceanbase', tidb:'mysql', mongodb:'admin', clickhouse:'default', doris:'fe'};
+    const ports = {postgres:'5432', mysql:'3306', mariadb:'3306', greatsql:'3306', dm8:'5236', kingbase:'54321', opengauss:'5432', redis:'6379', etcd:'2379', sqlserver:'1433', oracle:'2484', oceanbase:'2881', tidb:'4000', mongodb:'27017', clickhouse:'8443', doris:'8030', gbase:'5258'};
+    const names = {postgres:'postgres', mysql:'', mariadb:'', greatsql:'', dm8:'DAMENG', kingbase:'test', opengauss:'postgres', redis:'0', etcd:'etcd', sqlserver:'master', oracle:'', oceanbase:'oceanbase', tidb:'mysql', mongodb:'admin', clickhouse:'default', doris:'fe', gbase:''};
     if (form.elements.port.value === ports[previousEngine]) form.elements.port.value = ports[nextEngine];
     if (form.elements.database.value === names[previousEngine]) form.elements.database.value = names[nextEngine];
     if (previous === 'dm8') form.elements.sslMode.value = 'require';
@@ -6950,7 +6964,7 @@ $('runtime').addEventListener('change', (event) => {
   if (sqlserver || oracle) form.elements.sslMode.value = 'require';
   $('asset-database-label').textContent = oracle ? 'Oracle 服务名称' : etcd ? '监控对象' : redis ? '实例范围／Sentinel 组' : '数据库';
   $('asset-password-label').textContent = etcd ? '观测令牌（可选）' : '密码';
-  $('asset-integrations').hidden = mysql || dm8 || kingbase || opengauss || redis || etcd || sqlserver || oracle || oceanbase || tidb || mongo || clickhouse || doris;
+  $('asset-integrations').hidden = mysql || dm8 || kingbase || opengauss || redis || etcd || sqlserver || oracle || oceanbase || tidb || mongo || clickhouse || doris || gbase;
   for (const input of $('asset-integrations').querySelectorAll('input')) input.disabled = $('asset-integrations').hidden;
   $('asset-runtime-hint').textContent = mysql ? '数据库名称用于筛选 SQL 指纹。使用专用账号读取 Performance Schema。'
     : sqlserver ? '填写要观测的数据库，使用专用监控账号和 DbSphere 已信任的 TLS 证书。'
@@ -6959,6 +6973,7 @@ $('runtime').addEventListener('change', (event) => {
     : mongo ? '填写 mongod 地址和认证数据库，通常为 admin。副本集观测使用 clusterMonitor 账号。'
     : clickhouse ? '填写 ClickHouse HTTP 服务和采集库名。HTTPS 通常为 8443，HTTP 通常为 8123。'
     : doris ? '数据库字段填写 fe 或 be，并填对应的指标端口。默认 FE 8030，BE 8040。'
+    : gbase ? '填写 GBase 8a 协调节点 SQL 地址及实际数据库。此接入项待实库验收，请使用专用只读账号。'
     : oceanbase ? '使用 MySQL 模式业务租户的专用监控账号，用户名格式为 user@tenant，经过代理时可填写 user@tenant#cluster。'
     : dm8 ? '主机和端口须匹配达梦采集探针的授权目标。使用专用监控账号读取动态性能视图。'
     : kingbase ? '选择 PostgreSQL 兼容模式的金仓 V9。使用专用只读账号和实际数据库名称。'
@@ -6973,7 +6988,7 @@ $('runtime').addEventListener('change', (event) => {
       : !k8s && child.querySelector?.('[name=k8sCluster]') === null;
   }
   for (const field of document.querySelectorAll('.linux-field')) {
-    field.hidden = !linux && !nativeHA && !opengauss && !redis && !etcd && !sqlserver && !oracle && !oceanbase && !tidb && !mongo && !clickhouse && !doris;
+    field.hidden = !linux && !nativeHA && !opengauss && !redis && !etcd && !sqlserver && !oracle && !oceanbase && !tidb && !mongo && !clickhouse && !doris && !gbase;
     field.querySelector('input').disabled = field.hidden;
   }
   for (const field of $('k8s-fields').querySelectorAll('input')) field.disabled = !k8s && !nativeHA && (!etcd || field.name !== 'k8sCluster');

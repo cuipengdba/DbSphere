@@ -30,6 +30,7 @@ const RuntimeTiDB = "tidb"
 const RuntimeMongoDB = "mongodb"
 const RuntimeClickHouse = "clickhouse"
 const RuntimeDoris = "doris"
+const RuntimeGBase = "gbase"
 const RuntimeDM8 = "dm8"
 const RuntimeKingbase = "kingbase"
 const RuntimeOpenGauss = "opengauss"
@@ -49,7 +50,7 @@ func IsSupportedRuntime(runtime string) bool {
 		runtime == RuntimeKingbase || runtime == RuntimeOpenGauss || runtime == RuntimeRedis || runtime == RuntimeEtcd ||
 		runtime == RuntimeSQLServer || runtime == RuntimeOracle || runtime == RuntimeOceanBase ||
 		runtime == RuntimeTiDB || runtime == RuntimeMongoDB ||
-		runtime == RuntimeClickHouse || runtime == RuntimeDoris
+		runtime == RuntimeClickHouse || runtime == RuntimeDoris || runtime == RuntimeGBase
 }
 
 func ValidOracleService(service string) bool { return oracleServicePattern.MatchString(service) }
@@ -194,7 +195,7 @@ func (a Input) Validate() error {
 	linuxExporter := a.Runtime == "linux" || nativeResources || a.Runtime == RuntimeOpenGauss || a.Runtime == RuntimeRedis ||
 		a.Runtime == RuntimeEtcd || a.Runtime == RuntimeSQLServer || a.Runtime == RuntimeOracle ||
 		a.Runtime == RuntimeOceanBase || a.Runtime == RuntimeTiDB || a.Runtime == RuntimeMongoDB ||
-		a.Runtime == RuntimeClickHouse || a.Runtime == RuntimeDoris
+		a.Runtime == RuntimeClickHouse || a.Runtime == RuntimeDoris || a.Runtime == RuntimeGBase
 	if a.LinuxExporterPort != 0 && (!linuxExporter || !shortHostPattern.MatchString(a.LinuxHost) ||
 		int(a.LinuxExporterPort) < 1 || int(a.LinuxExporterPort) > 65535) {
 		return errors.New("invalid Linux exporter endpoint")

@@ -28,7 +28,7 @@ func (s *Postgres) engineDiagnosis(ctx context.Context, assetID string, params u
 const engineDiagnosisSQL = `WITH recent AS MATERIALIZED (
 	SELECT s.id,s.collected_at,s.status,s.error,s.metrics_json AS m,a.runtime AS engine
 	FROM samples s JOIN assets a ON a.id=s.asset_id
-	WHERE s.asset_id=$1 AND a.runtime IN ('mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','redis','etcd') AND s.collected_at>=$2 AND s.collected_at<$3
+	WHERE s.asset_id=$1 AND a.runtime IN ('mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','gbase','redis','etcd') AND s.collected_at>=$2 AND s.collected_at<$3
 	ORDER BY s.collected_at DESC,s.id DESC LIMIT 102
 ), history AS (
 	SELECT * FROM recent
@@ -77,6 +77,7 @@ SELECT jsonb_build_object('sampleId',p.id,'at',p.collected_at,'status',p.status,
 		WHEN 'mongodb' THEN p.data
 		WHEN 'clickhouse' THEN p.data
 		WHEN 'doris' THEN p.data
+		WHEN 'gbase' THEN p.data
 		WHEN 'redis' THEN jsonb_build_object('mode',p.data->'mode','memoryBytes',p.data->'memoryBytes',
 			'maxMemoryBytes',p.data->'maxMemoryBytes','latencyMs',p.data->'latencyMs','ops',p.data->'ops',
 			'blocked',p.data->'blocked','slotsFail',p.data->'slotsFail')

@@ -91,7 +91,7 @@ func (s *Postgres) CollectionHealth(ctx context.Context, interval int) (any, err
 		CASE WHEN a.runtime IN ('linux','k8s','managed') THEN 'postgres' ELSE a.runtime END AS budget_engine,
 		a.remote_site<>'' AS remote
 		FROM assets a JOIN organizations o ON o.id=a.organization_id LEFT JOIN collection_jobs j ON j.asset_id=a.id
-		WHERE a.runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','dm8','kingbase','opengauss','redis','etcd') AND ($2::uuid IS NULL OR a.organization_id=$2)
+		WHERE a.runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','gbase','dm8','kingbase','opengauss','redis','etcd') AND ($2::uuid IS NULL OR a.organization_id=$2)
 	) SELECT jsonb_build_object(
 		'organizationId',j.organization_id,'organization',j.organization,'source',j.runtime,'engine',j.engine,
 		'site',j.site,'remote',j.remote,

@@ -185,6 +185,8 @@ func incidentReplay(event *eventRecord, samples map[string]sampleObservation, ca
 			point.Layer = "cloudwatch"
 		} else if point.Source == "go_doris_collector" {
 			point.Layer = "doris"
+		} else if point.Source == "go_gbase_collector" {
+			point.Layer = "gbase"
 		} else if item.Kind == mysqlLockGroup || point.Source == "go_mysql_collector" ||
 			(event.Kind == mysqlLockGroup && item.Kind == "collection_recovered") {
 			point.Layer = "mysql"

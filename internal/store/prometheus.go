@@ -68,7 +68,7 @@ const prometheusAssetsSQL = `WITH selected AS (
 	FROM assets a ORDER BY a.id LIMIT 5000
 )
 SELECT a.id::text,a.name,a.organization_id::text,coalesce(a.cluster_name,''),
-	CASE WHEN a.runtime IN ('mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','dm8','kingbase','opengauss','redis','etcd') THEN a.runtime ELSE 'postgres' END,a.runtime,
+	CASE WHEN a.runtime IN ('mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','mongodb','clickhouse','doris','gbase','dm8','kingbase','opengauss','redis','etcd') THEN a.runtime ELSE 'postgres' END,a.runtime,
 	extract(epoch FROM a.last_sample_at)::float8,
 	CASE WHEN a.recent AND a.last_status='ok' THEN 1.0 ELSE 0.0 END::float8,
 	e.total::float8,

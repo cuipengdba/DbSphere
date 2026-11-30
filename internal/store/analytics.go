@@ -30,7 +30,8 @@ func (s *Postgres) checkAnalytics(ctx context.Context, id string, target collect
 		switch {
 		case collector.IsAnalyticsPermissionError(err):
 			group, reason = "telemetry", engine+" 观测端点拒绝访问"
-		case errors.Is(err, collector.ErrClickHouseVersion), errors.Is(err, collector.ErrDorisMetrics):
+		case errors.Is(err, collector.ErrClickHouseVersion), errors.Is(err, collector.ErrDorisMetrics),
+			errors.Is(err, collector.ErrGBaseVersion), errors.Is(err, collector.ErrGBaseIdentity):
 			group, reason = "telemetry", err.Error()
 		case errors.As(err, &cert):
 			group, reason = "telemetry", engine+" TLS 证书或主机名校验失败"
