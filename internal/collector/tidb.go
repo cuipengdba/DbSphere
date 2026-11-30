@@ -2,72 +2,193 @@ package collector
 
 import (
 	"context"
-	"encoding/json"
-	"io"
-	"net/http"
-	"net/url"
-	"strconv"
+	"database/sql"
+	"errors"
 	"strings"
 	"time"
 
+	"github.com/cuipengdba/dbsphere/internal/assets"
 	"github.com/cuipengdba/dbsphere/pkg/collectoradapter"
+	"github.com/go-sql-driver/mysql"
 )
 
-// TiDBMetrics keeps component observations bounded and records endpoint
-// availability so a missing PD or TiKV signal remains visible in the sample.
+const tiDBRowLimit = 64
+
+var errTiDBReadingMissing = errors.New("TiDB did not return observations for this signal")
+
+type TiDBAdapter struct{}
+
 type TiDBMetrics struct {
-	PDCluster    map[string]any `json:"pdCluster,omitempty"`
-	PDStatus     string         `json:"pdStatus"`
-	TiKVStatus   string         `json:"tikvStatus"`
-	TiKVMetricCount int        `json:"tikvMetricCount"`
+	Version    string           `json:"version"`
+	Database   string           `json:"database"`
+	Nodes      []TiDBNode       `json:"nodes"`
+	Stores     []TiDBStore      `json:"stores"`
+	Waits      []TiDBWait       `json:"waits"`
+	Slow       []TiDBSlow       `json:"slow"`
+	Statements []TiDBStatement  `json:"statements"`
+	Component  []TiDBMetric     `json:"component"`
+	From       time.Time        `json:"from"`
+	To         time.Time        `json:"to"`
 }
 
-func collectTiDBComponents(ctx context.Context, target Target) (TiDBMetrics, []collectoradapter.Signal) {
-	metrics := TiDBMetrics{PDStatus: "unavailable", TiKVStatus: "unavailable"}
-	signals := []collectoradapter.Signal{
-		{Key: "tidbPD", Source: "PD /pd/api/v1/cluster"},
-		{Key: "tidbTiKV", Source: "TiKV /metrics"},
+type TiDBNode struct {
+	Type    string `json:"type"`
+	Address string `json:"address"`
+	Status  string `json:"statusAddress"`
+	Version string `json:"version"`
+}
+
+type TiDBStore struct {
+	ID         string `json:"id"`
+	Address    string `json:"address"`
+	State      string `json:"state"`
+	Capacity   string `json:"capacity"`
+	Available  string `json:"available"`
+	Regions    uint64 `json:"regions"`
+	Registered bool   `json:"registered"`
+}
+
+type TiDBWait struct {
+	Waiting  string `json:"waiting"`
+	Blocking string `json:"blocking"`
+	Digest   string `json:"digest,omitempty"`
+}
+
+type TiDBSlow struct {
+	At       time.Time `json:"at"`
+	Instance string    `json:"instance"`
+	Digest   string    `json:"digest"`
+	Seconds  float64   `json:"seconds"`
+}
+
+type TiDBStatement struct {
+	Instance string  `json:"instance"`
+	Digest   string  `json:"digest"`
+	Calls    uint64  `json:"calls"`
+	MeanMS   float64 `json:"meanMs"`
+}
+
+type TiDBMetric struct {
+	Instance   string    `json:"instance"`
+	Type       string    `json:"type"`
+	Source     string    `json:"source"`
+	At         time.Time `json:"at"`
+	Value      float64   `json:"value"`
+	Registered bool      `json:"registered"`
+}
+
+func (TiDBAdapter) Collect(ctx context.Context, target Target, password string) (collectoradapter.Snapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	config := readOnlyMySQLConfig(target, password)
+	config.DBName, config.Params = target.Database, nil
+	config.ParseTime = true
+	connector, err := mysql.NewConnector(config)
+	if err != nil {
+		return collectoradapter.Snapshot{}, err
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
-	base := func(port int) string {
-		return "http://" + target.Host + ":" + strconv.Itoa(port)
+	db := sql.OpenDB(connector)
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return collectoradapter.Snapshot{}, err
 	}
-	request := func(endpoint string) ([]byte, int, error) {
-		u, err := url.Parse(endpoint)
-		if err != nil || u.Hostname() == "" {
-			return nil, 0, err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return nil, 0, err
-		}
-		response, err := client.Do(req)
-		if err != nil {
-			return nil, 0, err
-		}
-		defer response.Body.Close()
-		body, err := io.ReadAll(io.LimitReader(response.Body, 512*1024))
-		return body, response.StatusCode, err
+	defer conn.Close()
+	var detail TiDBMetrics
+	var comment string
+	if err = conn.QueryRowContext(ctx, `SELECT VERSION(), @@version_comment, DATABASE()`).Scan(&detail.Version, &comment, &detail.Database); err != nil {
+		return collectoradapter.Snapshot{}, err
 	}
-	if body, status, err := request(base(2379) + "/pd/api/v1/cluster"); err == nil && status >= 200 && status < 300 {
-		if json.Unmarshal(body, &metrics.PDCluster) == nil {
-			metrics.PDStatus = "ok"
-			signals[0].Status = "ok"
-		} else {
-			signals[0].Status, signals[0].Reason = "unavailable", "PD returned invalid JSON"
-		}
-	} else {
-		signals[0].Status, signals[0].Reason = "unavailable", "PD endpoint unavailable"
+	report, err := mysqlFamilyIdentity(assets.RuntimeTiDB, detail.Version, comment)
+	if err != nil {
+		return collectoradapter.Snapshot{}, err
 	}
-	if body, status, err := request(base(20180) + "/metrics"); err == nil && status >= 200 && status < 300 {
-		for _, line := range strings.Split(string(body), "\n") {
-			if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "#") {
-				metrics.TiKVMetricCount++
+	if _, err = conn.ExecContext(ctx, `SET SESSION time_zone='+00:00', SESSION max_execution_time=2000`); err != nil {
+		return collectoradapter.Snapshot{}, err
+	}
+	// The collector uses fixed SELECT statements. A read-only monitoring
+	// account enforces permissions while allowing current lock observations.
+	report.Transport = collectoradapter.Transport{
+		ReadOnly: true, Encrypted: target.SSLMode == "require", Verified: target.SSLMode == "require",
+	}
+	report.Role = "sql"
+	report.Signals = append(report.Signals, collectoradapter.Signal{Key: "server", Source: "VERSION / DATABASE", Status: "ok"})
+	detail.Nodes = tiDBRead(ctx, conn, &report, "tidbTopology", "information_schema.CLUSTER_INFO", `SELECT TYPE,INSTANCE,COALESCE(STATUS_ADDRESS,''),COALESCE(VERSION,'')
+		FROM information_schema.CLUSTER_INFO WHERE TYPE IN ('tidb','pd','tikv') ORDER BY TYPE,INSTANCE LIMIT 65`,
+		func(row *sql.Rows, v *TiDBNode) error { return row.Scan(&v.Type, &v.Address, &v.Status, &v.Version) })
+	detail.Waits = tiDBRead(ctx, conn, &report, "tidbWaits", "information_schema.DATA_LOCK_WAITS", `SELECT CAST(TRX_ID AS CHAR),CAST(CURRENT_HOLDING_TRX_ID AS CHAR),COALESCE(SQL_DIGEST,'')
+		FROM information_schema.DATA_LOCK_WAITS ORDER BY TRX_ID,CURRENT_HOLDING_TRX_ID LIMIT 65`,
+		func(row *sql.Rows, v *TiDBWait) error { return row.Scan(&v.Waiting, &v.Blocking, &v.Digest) })
+	detail.Stores = tiDBRead(ctx, conn, &report, "tidbStores", "information_schema.TIKV_STORE_STATUS (PD)", `SELECT CAST(STORE_ID AS CHAR),ADDRESS,STORE_STATE_NAME,COALESCE(CAPACITY,''),COALESCE(AVAILABLE,''),COALESCE(REGION_COUNT,0)
+		FROM information_schema.TIKV_STORE_STATUS ORDER BY STORE_ID LIMIT 65`,
+		func(row *sql.Rows, v *TiDBStore) error { return row.Scan(&v.ID, &v.Address, &v.State, &v.Capacity, &v.Available, &v.Regions) })
+	for i := range detail.Stores {
+		for _, node := range detail.Nodes {
+			if node.Type == "tikv" && node.Address == detail.Stores[i].Address {
+				detail.Stores[i].Registered = true
 			}
 		}
-		metrics.TiKVStatus, signals[1].Status = "ok", "ok"
-	} else {
-		signals[1].Status, signals[1].Reason = "unavailable", "TiKV metrics endpoint unavailable"
 	}
-	return metrics, signals
+	detail.Statements = tiDBRead(ctx, conn, &report, "sqlPerformance", "information_schema.CLUSTER_STATEMENTS_SUMMARY", `SELECT INSTANCE,DIGEST,EXEC_COUNT,AVG_LATENCY / 1000000.0
+		FROM information_schema.CLUSTER_STATEMENTS_SUMMARY WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL AND EXEC_COUNT>0
+		ORDER BY SUM_LATENCY DESC,INSTANCE,DIGEST LIMIT 65`,
+		func(row *sql.Rows, v *TiDBStatement) error { return row.Scan(&v.Instance, &v.Digest, &v.Calls, &v.MeanMS) }, detail.Database)
+	err = conn.QueryRowContext(ctx, `SELECT UTC_TIMESTAMP(6)`).Scan(&detail.To)
+	if err == nil {
+		detail.From = detail.To.Add(-5 * time.Minute)
+		detail.Slow = tiDBRead(ctx, conn, &report, "tidbSlow", "information_schema.CLUSTER_SLOW_QUERY", `SELECT TIME,INSTANCE,DIGEST,QUERY_TIME
+			FROM information_schema.CLUSTER_SLOW_QUERY WHERE TIME>=? AND TIME<? AND DB=? AND DIGEST IS NOT NULL AND DIGEST<>'' AND IS_INTERNAL=0
+			ORDER BY QUERY_TIME DESC,TIME DESC,INSTANCE LIMIT 65`,
+			func(row *sql.Rows, v *TiDBSlow) error { return row.Scan(&v.At, &v.Instance, &v.Digest, &v.Seconds) }, detail.From, detail.To, detail.Database)
+		for _, component := range []struct{ table, key, kind string }{
+			{"pd_cluster_status", "tidbPD", "pd"}, {"tikv_store_size", "tidbTiKV", "tikv"},
+		} {
+			source := "metrics_schema." + component.table
+			rows := tiDBRead(ctx, conn, &report, component.key, source, `SELECT TIME,INSTANCE,TYPE,VALUE FROM `+source+
+				` WHERE TIME>=? AND TIME<? AND VALUE IS NOT NULL ORDER BY TIME DESC,INSTANCE,TYPE LIMIT 65`,
+				func(row *sql.Rows, v *TiDBMetric) error {
+					v.Source = source
+					if err := row.Scan(&v.At, &v.Instance, &v.Type, &v.Value); err != nil {
+						return err
+					}
+					for _, node := range detail.Nodes {
+						if node.Type == component.kind && (node.Status == v.Instance || node.Address == v.Instance) {
+							v.Registered = true
+							break
+						}
+					}
+					return nil
+				}, detail.From, detail.To)
+			detail.Component = append(detail.Component, rows...)
+		}
+	} else {
+		for _, signal := range []collectoradapter.Signal{
+			{Key: "tidbSlow", Source: "information_schema.CLUSTER_SLOW_QUERY"},
+			{Key: "tidbPD", Source: "metrics_schema.pd_cluster_status"},
+			{Key: "tidbTiKV", Source: "metrics_schema.tikv_store_size"},
+		} {
+			signal.Status, signal.Reason = "unavailable", "无法确认数据库采样时间"
+			report.Signals = append(report.Signals, signal)
+		}
+	}
+	return collectoradapter.Snapshot{Report: report, Metrics: map[string]any{
+		"tidb": detail, "version_num": report.Version, "role": report.Role,
+	}}, nil
+}
+
+func tiDBRead[T any](ctx context.Context, conn *sql.Conn, report *collectoradapter.Report, key, source, query string, scan func(*sql.Rows, *T) error, args ...any) []T {
+	rows, err := readMySQLRows(ctx, conn, query, scan, args...)
+	if err == nil && len(rows) == 0 && (key == "tidbPD" || key == "tidbTiKV" || key == "tidbTopology" || key == "tidbStores") {
+		err = errTiDBReadingMissing
+	}
+	signal := mysqlSignalStatus(collectoradapter.Signal{Key: key, Source: source}, err)
+	if err != nil && strings.Contains(signal.Reason, "Performance Schema") {
+		signal.Reason = "TiDB 视图未返回可用数据"
+	}
+	if len(rows) > tiDBRowLimit {
+		rows = rows[:tiDBRowLimit]
+		signal.Status, signal.Reason = "partial", "采样最多保留 64 条记录"
+	}
+	report.Signals = append(report.Signals, signal)
+	return rows
 }

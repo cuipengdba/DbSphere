@@ -85,7 +85,7 @@ func ParseImport(request ImportRequest) ([]Declaration, error) {
 				item.Database = "etcd"
 			case RuntimeDM8:
 				item.Database = "DAMENG"
-			case RuntimeMySQL, RuntimeMariaDB, RuntimeGreatSQL:
+			case RuntimeMySQL, RuntimeMariaDB, RuntimeGreatSQL, RuntimeTiDB:
 				item.Database = "mysql"
 			case RuntimeSQLServer:
 				item.Database = "master"

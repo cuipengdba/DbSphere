@@ -20,7 +20,7 @@ DbSphere 是面向数据库、缓存和 Kubernetes 控制面的开源运维工�
 | SQL Server | 2022 自托管单实例 · v4.11.0 新增 | TLS、会话等待与阻塞、事务日志空间和文件 I/O。实测 Developer CU28 `16.0.4325.4`。 |
 | [Oracle Database](docs/ORACLE.md) | 19c 自托管 Linux 单实例 · v4.12.0 新增 | TCPS、PDB 身份、事务锁阻塞、永久表空间及文件 I/O。实测 Oracle Autonomous Database Free 的 19c `19.33.0.1.0`。 |
 | [OceanBase](docs/OCEANBASE.md) | 社区版 4.3.5 LTS MySQL 模式 · v4.13.0 新增 | 按租户观测请求、慢请求、会话与资源单元，关联采集缺口和同一事件的恢复证据。 |
-| TiDB | 8.5 LTS · v4.14.0 新增 | MySQL 协议接入，采集 SQL 性能、事务等待，以及 PD 集群身份和 TiKV 指标端点状态。 |
+| [TiDB](docs/TIDB.md) | 8.5 LTS · v4.14.0 新增 | MySQL 协议接入，采集 SQL 性能、事务等待，以及 PD 与 TiKV 拓扑身份、存储状态及同期指标。 |
 | MySQL 日志持续接入 | 8.4 LTS · v3.15.0 新增 | MySQL 8.4.13 实测 FILE 慢日志增量接入、轮转和原事件回链。 |
 | MySQL 写入口只读探测 | 8.4 LTS · v3.16.0 新增 | MySQL 8.4.13 双节点实测入口后端 UUID、只读副本误路由、复制追平与原事件恢复。 |
 | 数据库变更治理 | v4.5.0 · PostgreSQL、MySQL 8.4 | 变更窗口、独立审批、ITSM 回执及原事件复核。 |

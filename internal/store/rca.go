@@ -409,6 +409,18 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 			}
 			continue
 		}
+		if item.Kind == tiDBWaitGroup {
+			var payload map[string]any
+			if json.Unmarshal(item.Payload, &payload) == nil && len(list(payload["waits"])) > 0 {
+				supports := []string{item.ID}
+				if id := stringValue(payload["sampleId"]); id != "" {
+					supports = append(supports, "sample:"+id)
+				}
+				addCandidate("tidb_blocking_transaction", "TiDB 观测到事务持锁阻塞", "high", supports,
+					[]string{"核对持锁事务与等待方 SQL 指纹"}, "等待关系来自 TiKV 事务视图。组件指标供同期对照。", nil, item.ObservedAt, nil)
+			}
+			continue
+		}
 		if item.Kind == oceanBaseLatencyGroup {
 			var payload map[string]any
 			if json.Unmarshal(item.Payload, &payload) == nil && number(payload["slow"]) > 0 {

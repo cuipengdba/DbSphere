@@ -30,6 +30,7 @@ var reviewSourceKinds = []string{
 	oracleLockGroup,
 	oracleCapacityGroup,
 	oceanBaseLatencyGroup,
+	tiDBWaitGroup,
 	"redis_eviction",
 	"redis_sentinel_failover",
 	"redis_slots_unhealthy",
@@ -185,6 +186,8 @@ func fallbackEvidenceReview(sources []ai.ReviewSource) ai.EvidenceReview {
 			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "表空间采样达到使用率阈值。核对容器、表空间增长、自动扩展上限和底层存储余量。", EvidenceIDs: []string{item.ID}})
 		case oceanBaseLatencyGroup:
 			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "目标租户的请求耗时达到阈值。核对原始采样中的 SQL 指纹、节点与同期指标，再检查租户内的等待和执行计划。", EvidenceIDs: []string{item.ID}})
+		case tiDBWaitGroup:
+			result.Claims = append(result.Claims, ai.ReviewClaim{Kind: "candidate", Text: "TiDB 记录了等待和持锁事务。按等待方的 SQL 指纹核查慢查询，结合采样时间复核同期 PD 和 TiKV 指标。", EvidenceIDs: []string{item.ID}})
 		}
 		if len(result.Claims) != 0 {
 			first = item

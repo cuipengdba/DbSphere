@@ -172,6 +172,9 @@ func incidentReplay(event *eventRecord, samples map[string]sampleObservation, ca
 		} else if item.Kind == oceanBaseLatencyGroup || point.Source == "go_oceanbase_collector" ||
 			(event.Kind == oceanBaseLatencyGroup && item.Kind == "collection_recovered") {
 			point.Layer = "oceanbase"
+		} else if item.Kind == tiDBWaitGroup || point.Source == "go_tidb_collector" ||
+			(event.Kind == tiDBWaitGroup && item.Kind == "collection_recovered") {
+			point.Layer = "tidb"
 		} else if item.Kind == mysqlLockGroup || point.Source == "go_mysql_collector" ||
 			(event.Kind == mysqlLockGroup && item.Kind == "collection_recovered") {
 			point.Layer = "mysql"
@@ -210,7 +213,7 @@ func incidentReplay(event *eventRecord, samples map[string]sampleObservation, ca
 		}
 		switch kind {
 		case "collection_error", "alert_firing", "alert_unsuppressed", mysqlLockGroup, sqlServerLockGroup, dm8LockGroup, kingbaseLockGroup, openGaussLockGroup,
-			oracleLockGroup, oracleCapacityGroup, oceanBaseLatencyGroup, redisEvictionGroup, redisSentinelGroup, redisSlotsGroup, etcdLeaderGroup, etcdHealthGroup, etcdDiskGroup, "risk_forecast":
+			oracleLockGroup, oracleCapacityGroup, oceanBaseLatencyGroup, tiDBWaitGroup, redisEvictionGroup, redisSentinelGroup, redisSlotsGroup, etcdLeaderGroup, etcdHealthGroup, etcdDiskGroup, "risk_forecast":
 			point.Stage = "detection"
 			if detection == nil || (detection.SampleID == "" && point.SampleID != "") {
 				value := point

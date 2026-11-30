@@ -38,13 +38,13 @@ func IsPostgreSQLRuntime(runtime string) bool {
 }
 
 func IsMySQLFamily(runtime string) bool {
-	return runtime == RuntimeMySQL || runtime == RuntimeMariaDB || runtime == RuntimeGreatSQL || runtime == RuntimeTiDB
+	return runtime == RuntimeMySQL || runtime == RuntimeMariaDB || runtime == RuntimeGreatSQL
 }
 
 func IsSupportedRuntime(runtime string) bool {
 	return IsPostgreSQLRuntime(runtime) || IsMySQLFamily(runtime) || runtime == RuntimeDM8 ||
 		runtime == RuntimeKingbase || runtime == RuntimeOpenGauss || runtime == RuntimeRedis || runtime == RuntimeEtcd ||
-		runtime == RuntimeSQLServer || runtime == RuntimeOracle || runtime == RuntimeOceanBase
+		runtime == RuntimeSQLServer || runtime == RuntimeOracle || runtime == RuntimeOceanBase || runtime == RuntimeTiDB
 }
 
 func ValidOracleService(service string) bool { return oracleServicePattern.MatchString(service) }
@@ -184,7 +184,7 @@ func (a Input) Validate() error {
 		return errors.New("Kubernetes cluster and namespace are required")
 	}
 	linuxExporter := a.Runtime == "linux" || nativeResources || a.Runtime == RuntimeOpenGauss || a.Runtime == RuntimeRedis ||
-		a.Runtime == RuntimeEtcd || a.Runtime == RuntimeSQLServer || a.Runtime == RuntimeOracle || a.Runtime == RuntimeOceanBase
+		a.Runtime == RuntimeEtcd || a.Runtime == RuntimeSQLServer || a.Runtime == RuntimeOracle || a.Runtime == RuntimeOceanBase || a.Runtime == RuntimeTiDB
 	if a.LinuxExporterPort != 0 && (!linuxExporter || !shortHostPattern.MatchString(a.LinuxHost) ||
 		int(a.LinuxExporterPort) < 1 || int(a.LinuxExporterPort) > 65535) {
 		return errors.New("invalid Linux exporter endpoint")

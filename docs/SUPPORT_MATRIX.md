@@ -90,9 +90,9 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 
 | 兼容项 | 首次交付 | 采集范围 |
 | --- | --- | --- |
-| TiDB 自托管集群 8.5 LTS | v4.14.0 | 通过 TiDB MySQL 协议采集连接、SQL 指纹、事务等待和只读会话。按主机访问 PD `/pd/api/v1/cluster` 和 TiKV `/metrics`，记录组件身份、指标数量及缺采原因。 |
+| TiDB 自托管集群 8.5 LTS | v4.14.0 | SQL 接入，采集登记拓扑、TiKV 事务等待、SQL 指纹、慢查询和 PD 记录的存储状态。通过 TiDB 配置的 Prometheus 读取同期 PD 和 TiKV 指标。 |
 
-TiDB 资产使用 SQL 监听端口 `4000`。组件端点默认使用同一主机的 PD `2379` 和 TiKV `20180`，跨主机拓扑可通过独立组件资产补充。PD 或 TiKV 请求超时会保留 SQL 采样并将组件信号标记为缺采。TiDB Cloud 和 TiDB Serverless 需要单独验收。
+[接入权限与诊断口径](TIDB.md)
 
 ## MySQL 8.4 LTS
 

@@ -186,14 +186,7 @@ func collectMySQLSnapshot(ctx context.Context, conn *sql.Conn, target Target, ve
 	if report.Engine == assets.RuntimeGreatSQL {
 		report.Signals = append(report.Signals, collectGreatSQLGroup(ctx, conn, performanceSchema, &details, &report.Role))
 	}
-	snapshot := mysqlFamilySnapshot(details, report)
-	if target.Runtime == assets.RuntimeTiDB {
-		tidb, signals := collectTiDBComponents(ctx, target)
-		snapshot.Metrics["tidb"] = tidb
-		report.Signals = append(report.Signals, signals...)
-		snapshot.Report = report
-	}
-	return snapshot, nil
+	return mysqlFamilySnapshot(details, report), nil
 }
 
 func mysqlFamilySnapshot(details MySQLMetrics, report collectoradapter.Report) collectoradapter.Snapshot {

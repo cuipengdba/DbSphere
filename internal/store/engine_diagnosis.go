@@ -28,7 +28,7 @@ func (s *Postgres) engineDiagnosis(ctx context.Context, assetID string, params u
 const engineDiagnosisSQL = `WITH recent AS MATERIALIZED (
 	SELECT s.id,s.collected_at,s.status,s.error,s.metrics_json AS m,a.runtime AS engine
 	FROM samples s JOIN assets a ON a.id=s.asset_id
-	WHERE s.asset_id=$1 AND a.runtime IN ('mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','redis','etcd') AND s.collected_at>=$2 AND s.collected_at<$3
+	WHERE s.asset_id=$1 AND a.runtime IN ('mysql','mariadb','greatsql','sqlserver','oracle','oceanbase','tidb','redis','etcd') AND s.collected_at>=$2 AND s.collected_at<$3
 	ORDER BY s.collected_at DESC,s.id DESC LIMIT 102
 ), history AS (
 	SELECT * FROM recent
@@ -51,10 +51,10 @@ const engineDiagnosisSQL = `WITH recent AS MATERIALIZED (
 	AND ev.observed_at>=$2 AND ev.observed_at<$3
 	AND e.event_group IN ('availability','telemetry',
 		'mysql_lock_wait','mysql_ha_replication','mariadb_ha_replication','greatsql_ha_group','sqlserver_lock_wait','redis_eviction','redis_slots_unhealthy','redis_sentinel_failover',
-		'etcd_health_degraded','etcd_disk_latency','etcd_leader_change','oracle_lock_wait','oracle_tablespace_capacity','oceanbase_request_latency')
+		'etcd_health_degraded','etcd_disk_latency','etcd_leader_change','oracle_lock_wait','oracle_tablespace_capacity','oceanbase_request_latency','tidb_transaction_wait')
 	AND ev.kind IN ('collection_error','collection_recovered','alert_firing','alert_unsuppressed','alert_recovered',
 		'mysql_lock_wait','mysql_ha_replication','mariadb_ha_replication','greatsql_ha_group','sqlserver_lock_wait','redis_eviction','redis_slots_unhealthy','redis_sentinel_failover',
-		'etcd_health_degraded','etcd_disk_latency','etcd_leader_change','oracle_lock_wait','oracle_tablespace_capacity','oceanbase_request_latency')
+		'etcd_health_degraded','etcd_disk_latency','etcd_leader_change','oracle_lock_wait','oracle_tablespace_capacity','oceanbase_request_latency','tidb_transaction_wait')
 	AND ev.payload_json->>'sampleId' IN (SELECT id::text FROM recent)
 ), projected AS (
 	SELECT o.*,profile.name AS metric_profile,o.m->profile.name AS data,o.m->(profile.name||'Interval') AS comparison
@@ -71,6 +71,7 @@ SELECT jsonb_build_object('sampleId',p.id,'at',p.collected_at,'status',p.status,
 		WHEN 'sqlserver' THEN p.data
 		WHEN 'oracle' THEN p.data
 		WHEN 'oceanbase' THEN p.data
+		WHEN 'tidb' THEN p.data
 		WHEN 'redis' THEN jsonb_build_object('mode',p.data->'mode','memoryBytes',p.data->'memoryBytes',
 			'maxMemoryBytes',p.data->'maxMemoryBytes','latencyMs',p.data->'latencyMs','ops',p.data->'ops',
 			'blocked',p.data->'blocked','slotsFail',p.data->'slotsFail')

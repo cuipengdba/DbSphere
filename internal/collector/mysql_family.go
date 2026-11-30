@@ -13,7 +13,7 @@ import (
 
 var mariaDBVersion = regexp.MustCompile(`^11\.4\.(\d+)(?:[-+]|$)`)
 var greatSQLVersion = regexp.MustCompile(`^8\.0\.(\d+)(?:[-+]|$)`)
-var tidbVersion = regexp.MustCompile(`^(?:5\.7\.25-)?TiDB-v?8\.5\.(\d+)(?:[-+].*)?$`)
+var tidbVersion = regexp.MustCompile(`^(?:(?:5\.7\.25|8\.0\.11)-)?TiDB-v?8\.5\.(\d+)(?:[-+].*)?$`)
 
 func mysqlFamilyIdentity(runtime, version, comment string) (collectoradapter.Report, error) {
 	identity := strings.ToLower(version + " " + comment)

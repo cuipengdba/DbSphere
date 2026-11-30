@@ -57,7 +57,7 @@
     {key:'etcdCommit', title:'后端提交',unit:' ms',source:'采样间平均耗时 · 桶内峰值'},
     {key:'etcdAPI', title:'API Server → etcd',unit:' ms',source:'API Server 记录的 etcd 请求耗时 · 桶内峰值'}
   ];
-  const engineNames = {postgres:'PostgreSQL', mysql:'MySQL', mariadb:'MariaDB', greatsql:'GreatSQL', sqlserver:'SQL Server', oracle:'Oracle', oceanbase:'OceanBase', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'};
+  const engineNames = {postgres:'PostgreSQL', mysql:'MySQL', mariadb:'MariaDB', greatsql:'GreatSQL', sqlserver:'SQL Server', oracle:'Oracle', oceanbase:'OceanBase', tidb:'TiDB', dm8:'达梦 DM8', kingbase:'金仓 V9', opengauss:'openGauss', redis:'Redis', etcd:'etcd'};
   const minute = 60000;
   const validId = value => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value || '');
   const freshnessLabels = { ok: '采样正常', error: '采集失败', pending: '待采样', stale: '采样陈旧' };
@@ -657,7 +657,7 @@
       parent.replaceChildren();
       label.textContent = '';
       if (!asset || !asset.sampleId || asset.engine !== 'postgres') {
-        if (['mysql', 'mariadb', 'greatsql', 'sqlserver', 'oracle', 'oceanbase', 'redis', 'etcd'].includes(asset?.engine)) {
+        if (['mysql', 'mariadb', 'greatsql', 'sqlserver', 'oracle', 'oceanbase', 'tidb', 'redis', 'etcd'].includes(asset?.engine)) {
           const end = selection.end || Date.now();
           const start = Math.max(selection.start || end - selection.minutes * minute, end - 24 * 60 * minute);
           const point = points[focused] || points.findLast(row => row.latestSampleId);

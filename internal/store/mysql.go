@@ -29,8 +29,6 @@ func mysqlFamilyLabel(runtime string) string {
 		return "MariaDB"
 	case assets.RuntimeGreatSQL:
 		return "GreatSQL"
-	case assets.RuntimeTiDB:
-		return "TiDB"
 	default:
 		return "MySQL"
 	}
@@ -269,7 +267,7 @@ func mysqlCollectionError(err error) (string, string) {
 	var certificate *tls.CertificateVerificationError
 	var remote *mysql.MySQLError
 	switch {
-	case errors.Is(err, collector.ErrMySQLVersion), errors.Is(err, collector.ErrMariaDBVersion), errors.Is(err, collector.ErrGreatSQLVersion), errors.Is(err, collector.ErrMySQLReadOnly):
+	case errors.Is(err, collector.ErrMySQLVersion), errors.Is(err, collector.ErrMariaDBVersion), errors.Is(err, collector.ErrGreatSQLVersion), errors.Is(err, collector.ErrTiDBVersion), errors.Is(err, collector.ErrMySQLReadOnly):
 		return "telemetry", err.Error()
 	case errors.As(err, &certificate):
 		return "telemetry", "MySQL TLS certificate or hostname verification failed"
