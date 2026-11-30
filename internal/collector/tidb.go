@@ -103,7 +103,7 @@ func (TiDBAdapter) Collect(ctx context.Context, target Target, password string) 
 	if err != nil {
 		return collectoradapter.Snapshot{}, err
 	}
-	if _, err = conn.ExecContext(ctx, `SET SESSION time_zone='+00:00', SESSION max_execution_time=2000`); err != nil {
+	if _, err = conn.ExecContext(ctx, `SET SESSION time_zone='SYSTEM', SESSION max_execution_time=2000`); err != nil {
 		return collectoradapter.Snapshot{}, err
 	}
 	// The collector uses fixed SELECT statements. A read-only monitoring
@@ -133,24 +133,37 @@ func (TiDBAdapter) Collect(ctx context.Context, target Target, password string) 
 		FROM information_schema.CLUSTER_STATEMENTS_SUMMARY WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL AND EXEC_COUNT>0
 		ORDER BY SUM_LATENCY DESC,INSTANCE,DIGEST LIMIT 65`,
 		func(row *sql.Rows, v *TiDBStatement) error { return row.Scan(&v.Instance, &v.Digest, &v.Calls, &v.MeanMS) }, detail.Database)
-	err = conn.QueryRowContext(ctx, `SELECT UTC_TIMESTAMP(6)`).Scan(&detail.To)
+	// METRICS_SCHEMA returns DATETIME values in the TiDB process time zone.
+	// Use that zone for SQL predicates and persist evidence timestamps in UTC.
+	var windowStart, windowEnd time.Time
+	err = conn.QueryRowContext(ctx, `SELECT FROM_UNIXTIME(UNIX_TIMESTAMP(NOW(6))-300), NOW(6), UTC_TIMESTAMP(6)`).
+		Scan(&windowStart, &windowEnd, &detail.To)
 	if err == nil {
 		detail.From = detail.To.Add(-5 * time.Minute)
-		detail.Slow = tiDBRead(ctx, conn, &report, "tidbSlow", "information_schema.CLUSTER_SLOW_QUERY", `SELECT TIME,INSTANCE,DIGEST,QUERY_TIME
+		detail.Slow = tiDBRead(ctx, conn, &report, "tidbSlow", "information_schema.CLUSTER_SLOW_QUERY", `SELECT CAST(UNIX_TIMESTAMP(TIME)*1000000 AS SIGNED),INSTANCE,DIGEST,QUERY_TIME
 			FROM information_schema.CLUSTER_SLOW_QUERY WHERE TIME>=? AND TIME<? AND DB=? AND DIGEST IS NOT NULL AND DIGEST<>'' AND IS_INTERNAL=0
 			ORDER BY QUERY_TIME DESC,TIME DESC,INSTANCE LIMIT 65`,
-			func(row *sql.Rows, v *TiDBSlow) error { return row.Scan(&v.At, &v.Instance, &v.Digest, &v.Seconds) }, detail.From, detail.To, detail.Database)
+			func(row *sql.Rows, v *TiDBSlow) error {
+				var micros int64
+				if err := row.Scan(&micros, &v.Instance, &v.Digest, &v.Seconds); err != nil {
+					return err
+				}
+				v.At = time.UnixMicro(micros).UTC()
+				return nil
+			}, windowStart, windowEnd, detail.Database)
 		for _, component := range []struct{ table, key, kind string }{
 			{"pd_cluster_status", "tidbPD", "pd"}, {"tikv_store_size", "tidbTiKV", "tikv"},
 		} {
 			source := "metrics_schema." + component.table
-			rows := tiDBRead(ctx, conn, &report, component.key, source, `SELECT TIME,INSTANCE,TYPE,VALUE FROM `+source+
+			rows := tiDBRead(ctx, conn, &report, component.key, source, `SELECT CAST(UNIX_TIMESTAMP(TIME)*1000000 AS SIGNED),INSTANCE,TYPE,VALUE FROM `+source+
 				` WHERE TIME>=? AND TIME<? AND VALUE IS NOT NULL ORDER BY TIME DESC,INSTANCE,TYPE LIMIT 65`,
 				func(row *sql.Rows, v *TiDBMetric) error {
 					v.Source = source
-					if err := row.Scan(&v.At, &v.Instance, &v.Type, &v.Value); err != nil {
+					var micros int64
+					if err := row.Scan(&micros, &v.Instance, &v.Type, &v.Value); err != nil {
 						return err
 					}
+					v.At = time.UnixMicro(micros).UTC()
 					for _, node := range detail.Nodes {
 						if node.Type == component.kind && (node.Status == v.Instance || node.Address == v.Instance) {
 							v.Registered = true
@@ -158,7 +171,7 @@ func (TiDBAdapter) Collect(ctx context.Context, target Target, password string) 
 						}
 					}
 					return nil
-				}, detail.From, detail.To)
+				}, windowStart, windowEnd)
 			detail.Component = append(detail.Component, rows...)
 		}
 	} else {
