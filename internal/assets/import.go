@@ -72,7 +72,7 @@ func ParseImport(request ImportRequest) ([]Declaration, error) {
 			item.Runtime = "managed"
 		}
 		if item.Port == 0 {
-			item.Port = map[string]int{RuntimeMySQL: 3306, RuntimeMariaDB: 3306, RuntimeGreatSQL: 3306, RuntimeRedis: 6379, RuntimeEtcd: 2379, RuntimeDM8: 5236, RuntimeKingbase: 54321, RuntimeOpenGauss: 5432, RuntimeSQLServer: 1433, RuntimeOracle: 2484, RuntimeOceanBase: 2881}[item.Runtime]
+			item.Port = map[string]int{RuntimeMySQL: 3306, RuntimeMariaDB: 3306, RuntimeGreatSQL: 3306, RuntimeTiDB: 4000, RuntimeRedis: 6379, RuntimeEtcd: 2379, RuntimeDM8: 5236, RuntimeKingbase: 54321, RuntimeOpenGauss: 5432, RuntimeSQLServer: 1433, RuntimeOracle: 2484, RuntimeOceanBase: 2881}[item.Runtime]
 			if item.Port == 0 {
 				item.Port = 5432
 			}

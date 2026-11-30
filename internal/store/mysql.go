@@ -29,6 +29,8 @@ func mysqlFamilyLabel(runtime string) string {
 		return "MariaDB"
 	case assets.RuntimeGreatSQL:
 		return "GreatSQL"
+	case assets.RuntimeTiDB:
+		return "TiDB"
 	default:
 		return "MySQL"
 	}

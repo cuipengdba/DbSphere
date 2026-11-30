@@ -13,6 +13,7 @@ import (
 
 var mariaDBVersion = regexp.MustCompile(`^11\.4\.(\d+)(?:[-+]|$)`)
 var greatSQLVersion = regexp.MustCompile(`^8\.0\.(\d+)(?:[-+]|$)`)
+var tidbVersion = regexp.MustCompile(`^(?:5\.7\.25-)?TiDB-v?8\.5\.(\d+)(?:[-+].*)?$`)
 
 func mysqlFamilyIdentity(runtime, version, comment string) (collectoradapter.Report, error) {
 	identity := strings.ToLower(version + " " + comment)
@@ -28,6 +29,10 @@ func mysqlFamilyIdentity(runtime, version, comment string) (collectoradapter.Rep
 		engine, product, profile = runtime, "GreatSQL", "greatsql-8.0"
 		pattern, base, mismatch = greatSQLVersion, 80000, ErrGreatSQLVersion
 		identified = strings.Contains(identity, "greatsql")
+	case assets.RuntimeTiDB:
+		engine, product, profile = runtime, "TiDB", "tidb-8.5"
+		pattern, base, mismatch = tidbVersion, 80500, ErrTiDBVersion
+		identified = strings.Contains(identity, "tidb")
 	}
 	parts := pattern.FindStringSubmatch(version)
 	if !identified || len(parts) != 2 {

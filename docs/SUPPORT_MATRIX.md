@@ -86,6 +86,14 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 
 按业务租户登记资产，使用各租户内的专用账号。SQL 审计开关和视图权限决定采样覆盖。适用范围为社区版 MySQL 模式。Oracle 模式、OBProxy 拓扑、多节点故障切换和 OceanBase Cloud 需要独立验收。 [接入授权与指标口径](OCEANBASE.md)
 
+## TiDB 8.5 LTS
+
+| 兼容项 | 首次交付 | 采集范围 |
+| --- | --- | --- |
+| TiDB 自托管集群 8.5 LTS | v4.14.0 | 通过 TiDB MySQL 协议采集连接、SQL 指纹、事务等待和只读会话。按主机访问 PD `/pd/api/v1/cluster` 和 TiKV `/metrics`，记录组件身份、指标数量及缺采原因。 |
+
+TiDB 资产使用 SQL 监听端口 `4000`。组件端点默认使用同一主机的 PD `2379` 和 TiKV `20180`，跨主机拓扑可通过独立组件资产补充。PD 或 TiKV 请求超时会保留 SQL 采样并将组件信号标记为缺采。TiDB Cloud 和 TiDB Serverless 需要单独验收。
+
 ## MySQL 8.4 LTS
 
 读取 InnoDB 缓冲池、等待和事务、SQL 指纹和原生复制通道及工作线程，支持文件慢日志。Linux x86_64 验收使用 MySQL Community Server 8.4.13，普通实例和两节点异步复制均保留原始与恢复证据。 [接入与权限](MYSQL_PREVIEW.md)

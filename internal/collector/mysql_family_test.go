@@ -14,6 +14,7 @@ func TestMySQLFamilyIdentity(t *testing.T) {
 		{assets.RuntimeMySQL, "8.4.13", "MySQL Community Server", 80413},
 		{assets.RuntimeMariaDB, "11.4.14-MariaDB", "MariaDB Server", 110414},
 		{assets.RuntimeGreatSQL, "8.0.32-27", "GreatSQL, Release 27", 80032},
+		{assets.RuntimeTiDB, "5.7.25-TiDB-v8.5.7", "TiDB Server", 80507},
 		{assets.RuntimeMySQL, "8.4.4-5", "GreatSQL, Release 5", 0},
 		{assets.RuntimeGreatSQL, "8.0.32", "MySQL Community Server", 0},
 		{assets.RuntimeMariaDB, "11.4.14", "Unknown server", 0},

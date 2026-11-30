@@ -627,6 +627,7 @@ function assetRuntimeLabel(asset) {
   if (asset.runtime === 'mysql') return 'MySQL 8.4';
   if (asset.runtime === 'mariadb') return 'MariaDB 11.4';
   if (asset.runtime === 'greatsql') return 'GreatSQL 8.0';
+  if (asset.runtime === 'tidb') return 'TiDB 8.5';
   if (asset.runtime === 'sqlserver') return 'SQL Server 2022';
   if (asset.runtime === 'oracle') return 'Oracle Database 19c';
   if (asset.runtime === 'oceanbase') return 'OceanBase 4.3.5';
@@ -3888,7 +3889,7 @@ function setupAssetImport() {
     return '#sample?' + new URLSearchParams({asset: assetId, sample: sampleId, return: `assets?batch=${batch.id}`});
   }
   function acceptanceSummary(includeNames) {
-    const runtimes = ['linux', 'k8s', 'managed', 'mysql', 'mariadb', 'greatsql', 'sqlserver', 'oracle', 'oceanbase', 'dm8', 'kingbase', 'opengauss', 'redis', 'etcd'];
+    const runtimes = ['linux', 'k8s', 'managed', 'mysql', 'mariadb', 'greatsql', 'tidb', 'sqlserver', 'oracle', 'oceanbase', 'dm8', 'kingbase', 'opengauss', 'redis', 'etcd'];
     const buildReport = (item, report) => {
       if (!report) return null;
       const result = {

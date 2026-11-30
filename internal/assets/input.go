@@ -26,6 +26,7 @@ const RuntimeGreatSQL = "greatsql"
 const RuntimeSQLServer = "sqlserver"
 const RuntimeOracle = "oracle"
 const RuntimeOceanBase = "oceanbase"
+const RuntimeTiDB = "tidb"
 const RuntimeDM8 = "dm8"
 const RuntimeKingbase = "kingbase"
 const RuntimeOpenGauss = "opengauss"
@@ -37,7 +38,7 @@ func IsPostgreSQLRuntime(runtime string) bool {
 }
 
 func IsMySQLFamily(runtime string) bool {
-	return runtime == RuntimeMySQL || runtime == RuntimeMariaDB || runtime == RuntimeGreatSQL
+	return runtime == RuntimeMySQL || runtime == RuntimeMariaDB || runtime == RuntimeGreatSQL || runtime == RuntimeTiDB
 }
 
 func IsSupportedRuntime(runtime string) bool {

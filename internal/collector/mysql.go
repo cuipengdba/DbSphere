@@ -19,6 +19,7 @@ var mysql84Version = regexp.MustCompile(`^8\.4\.(\d+)(?:[-+]|$)`)
 var ErrMySQLVersion = errors.New("MySQL monitoring requires MySQL 8.4 LTS")
 var ErrMariaDBVersion = errors.New("MariaDB monitoring requires MariaDB 11.4 LTS")
 var ErrGreatSQLVersion = errors.New("GreatSQL monitoring requires GreatSQL 8.0")
+var ErrTiDBVersion = errors.New("TiDB monitoring requires TiDB 8.5 LTS")
 var ErrMySQLReadOnly = errors.New("MySQL monitoring session is not read-only")
 
 type MySQLLockWait struct {
@@ -185,7 +186,14 @@ func collectMySQLSnapshot(ctx context.Context, conn *sql.Conn, target Target, ve
 	if report.Engine == assets.RuntimeGreatSQL {
 		report.Signals = append(report.Signals, collectGreatSQLGroup(ctx, conn, performanceSchema, &details, &report.Role))
 	}
-	return mysqlFamilySnapshot(details, report), nil
+	snapshot := mysqlFamilySnapshot(details, report)
+	if target.Runtime == assets.RuntimeTiDB {
+		tidb, signals := collectTiDBComponents(ctx, target)
+		snapshot.Metrics["tidb"] = tidb
+		report.Signals = append(report.Signals, signals...)
+		snapshot.Report = report
+	}
+	return snapshot, nil
 }
 
 func mysqlFamilySnapshot(details MySQLMetrics, report collectoradapter.Report) collectoradapter.Snapshot {
