@@ -210,6 +210,23 @@ function showSection(view, section, eventId, ruleCode) {
 const entitlementPath = '/api/admin/deployment-entitlement';
 let entitlementRequest = 0;
 $('entitlement-refresh').addEventListener('click', () => void loadEntitlement());
+const entitlementExport = $('entitlement-export');
+entitlementExport.addEventListener('click', async () => {
+  entitlementExport.disabled = true;
+  try {
+    const usage = await api(`${entitlementPath}?export=usage`);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(usage, null, 2)], {type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'dbsphere-entitlement-usage.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch (error) {
+    $('entitlement-status').textContent = error.message;
+  } finally {
+    entitlementExport.disabled = false;
+  }
+});
 $('entitlement-form').addEventListener('submit', event => {
   event.preventDefault();
   const file = event.currentTarget.elements.license.files[0];
@@ -239,6 +256,7 @@ async function loadEntitlement(file) {
     status.textContent = `${file ? '已导入 · ' : ''}${labels[value.status] || value.status}`;
     form.reset();
     form.hidden = !value.issuerFingerprint;
+    entitlementExport.hidden = false;
   } catch (error) {
     if (request === entitlementRequest) status.textContent = error.message;
   } finally {

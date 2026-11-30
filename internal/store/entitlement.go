@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -40,6 +41,14 @@ type EntitlementStatus struct {
 	License      *entitlement.License `json:"license,omitempty"`
 	InstalledAt  *time.Time           `json:"installedAt,omitempty"`
 	InstalledBy  *string              `json:"installedBy,omitempty"`
+}
+
+type EntitlementUsage struct {
+	GeneratedAt time.Time         `json:"generatedAt"`
+	Entitlement EntitlementStatus `json:"entitlement"`
+	Sites       json.RawMessage   `json:"sites"`
+	AssetBasis  string            `json:"assetBasis"`
+	SiteBasis   string            `json:"siteBasis"`
 }
 
 type entitlementRow struct {
@@ -101,6 +110,39 @@ func (s *Postgres) EntitlementStatus(ctx context.Context) (EntitlementStatus, er
 		return EntitlementStatus{}, err
 	}
 	return status, tx.Commit(ctx)
+}
+
+func (s *Postgres) ExportEntitlementUsage(ctx context.Context) (EntitlementUsage, error) {
+	var result EntitlementUsage
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback(ctx)
+	row, err := readEntitlement(ctx, tx, false)
+	if err != nil {
+		return result, err
+	}
+	result.GeneratedAt = time.Now().UTC()
+	result.Entitlement = s.entitlementStatus(row, result.GeneratedAt)
+	result.AssetBasis = "registered_asset_records"
+	result.SiteBasis = "registered_managed_sites"
+	err = tx.QueryRow(ctx, `WITH registered AS (
+		SELECT coalesce(nullif(a.remote_site,''),(SELECT min(substr(tag,6)) FROM unnest(a.tags) AS tag
+			WHERE tag ~ '^site:[a-z0-9][a-z0-9._-]{0,62}$'),'local') AS site,count(*) AS assets
+		FROM assets a GROUP BY 1
+	), sites AS (
+		SELECT coalesce(m.site,r.site) AS site,coalesce(r.assets,0) AS assets,
+			m.site IS NOT NULL AS managed,m.asset_cap,m.summary->'assetCount' AS reported_assets,m.summary_at
+		FROM registered r FULL JOIN managed_sites m ON m.site=r.site
+	) SELECT (SELECT count(*) FROM assets),(SELECT count(*) FROM managed_sites),
+		coalesce(jsonb_agg(jsonb_build_object('site',site,'registeredAssets',assets,'managedSite',managed,
+			'siteAssetLimit',asset_cap,'reportedAssets',reported_assets,'reportedAt',summary_at) ORDER BY site),'[]'::jsonb)
+		FROM sites`).Scan(&result.Entitlement.AssetCount, &result.Entitlement.SiteCount, &result.Sites)
+	if err != nil {
+		return EntitlementUsage{}, err
+	}
+	return result, tx.Commit(ctx)
 }
 
 func (s *Postgres) ImportEntitlement(ctx context.Context, document []byte) error {

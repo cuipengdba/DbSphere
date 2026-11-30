@@ -55,6 +55,19 @@ curl -fsS http://127.0.0.1:8081/readyz
 
 配置文件默认在 `${XDG_CONFIG_HOME:-$HOME/.config}/dbsphere-go/dbsphere-go.env`。可通过 `DBSPHERE_GO_CONFIG_DIR` 指定绝对配置目录。在配置文件中设置 `DBSPHERE_WEB_PORT` 可调整宿主机端口。容器模式自动采集默认开启，`DBSPHERE_COLLECT_INTERVAL_SECONDS` 为 15–3600 秒，`DBSPHERE_COLLECT_WORKERS` 为 1–16，默认 60 秒和 4 个工作进程。
 
+### 采集容量与存储估算
+
+多个平台副本共用一个 PostgreSQL 18 监控库时，在各副本配置相同的引擎与站点并发上限。Compose 使用 `dbsphere-go.env`，原生 systemd 使用部署环境文件。
+
+```dotenv
+DBSPHERE_COLLECT_ENGINE_LIMITS='{"postgres":8,"redis":4}'
+DBSPHERE_COLLECT_SITE_LIMITS='{"east":4,"local":6}'
+```
+
+每个变量接受至多 100 项 JSON 对象，单项上限为 1–100，未配置的项沿用采集工作进程的容量。为平台本地采集的资产添加 `site:east` 等小写标签。无标签归入 `local`，多个有效站点标签取按字母排序的首项。引擎键使用资产运行时，Linux、Kubernetes 和托管 PostgreSQL 使用 `postgres`。远端站点的采集由其站点采集器调度。系统状态的「采集器」页面显示每组目标、已完成、成功、延迟和并发上限。
+
+「长期存储」根据最近 7 天采样数量与采样分区的实际占用估算保留期空间和未来 30 天增量。新增部署累计满 7 天后才显示保留期估算。该数值用于采样容量规划。整库磁盘预算还需纳入事件、索引、预写日志、备份副本及恢复工作空间。备份容量以实际备份文件和隔离恢复记录核对。
+
 要接入已有独立 PG18，在配置文件中填写应用可访问的 `DBSPHERE_DATABASE_URL`。容器内的环回地址指向应用容器自身。数据库连接账号需要在监控数据库的 `public` schema 中创建和更新 DbSphere 对象。切换 DSN 不会迁移原监控库数据。
 
 ## Grafana 增强离线包

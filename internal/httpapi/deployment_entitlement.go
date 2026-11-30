@@ -23,6 +23,17 @@ func handleDeploymentEntitlement(w http.ResponseWriter, r *http.Request, db Heal
 	}
 	switch r.Method {
 	case http.MethodGet:
+		if r.URL.Query().Get("export") == "usage" {
+			usage, err := store.ExportEntitlementUsage(r.Context())
+			if err != nil {
+				respond(w, http.StatusServiceUnavailable, map[string]string{"error": "授权用量暂不可用"})
+				return
+			}
+			w.Header().Set("Content-Disposition", `attachment; filename="dbsphere-entitlement-usage.json"`)
+			w.Header().Set("Cache-Control", "no-store")
+			respond(w, http.StatusOK, usage)
+			return
+		}
 	case http.MethodPut:
 		wire, err := io.ReadAll(http.MaxBytesReader(w, r.Body, entitlement.MaxFileSize))
 		if err == nil && r.Header.Get("Content-Type") != "application/octet-stream" {
