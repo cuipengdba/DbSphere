@@ -6575,7 +6575,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
       row.append(button);
     }
     const recoverySample = evidence.kind === 'alert_recovered' || evidence.kind === 'collection_recovered';
-    if ((recoverySample || ['alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'sqlserver_lock_wait', 'oracle_lock_wait', 'oracle_tablespace_capacity', 'oceanbase_request_latency', 'tidb_transaction_wait', 'mongodb_primary_election', 'mongodb_replica_lag', 'clickhouse_replica_backlog', 'clickhouse_disk_capacity', 'mariadb_ha_replication', 'greatsql_ha_group'].includes(evidence.kind)) &&
+    if ((recoverySample || ['collection_error', 'alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'sqlserver_lock_wait', 'oracle_lock_wait', 'oracle_tablespace_capacity', 'oceanbase_request_latency', 'tidb_transaction_wait', 'mongodb_primary_election', 'mongodb_replica_lag', 'clickhouse_replica_backlog', 'clickhouse_disk_capacity', 'mariadb_ha_replication', 'greatsql_ha_group'].includes(evidence.kind)) &&
         sampleUUID.test(evidence.payload.sampleId || '')) {
       const label = recoverySample ? '查看恢复采样' : '查看触发采样';
       const link = cell('a', label, 'monitor-link');
