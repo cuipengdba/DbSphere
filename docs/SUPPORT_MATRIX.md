@@ -78,6 +78,14 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 
 按目标 PDB 服务分别登记资产，使用目标容器内的专用监控账号。实库首采覆盖永久表空间读数。表空间告警阈值和恢复回链通过 PostgreSQL 18 监控库中的采样夹具验证。Oracle 实库验收使用自托管镜像，其他 Edition、RAC、Data Guard 和云端部署需要单独验收。 [Oracle 接入与权限](ORACLE.md) · [Oracle 验收介质](https://github.com/oracle/adb-free/releases/tag/26.9.4.2)
 
+## OceanBase 社区版 4.3.5
+
+| 兼容项 | 首次交付 | 采集范围 |
+| --- | --- | --- |
+| OceanBase 社区版 4.3.5 LTS MySQL 模式业务租户 | v4.13.0 | 只读采集集群、租户、资源单元、会话可见范围及 SQL 审计请求窗口。慢请求事件关联原始触发和恢复采样。 |
+
+按业务租户登记资产，使用各租户内的专用账号。SQL 审计开关和视图权限决定采样覆盖。适用范围为社区版 MySQL 模式。Oracle 模式、OBProxy 拓扑、多节点故障切换和 OceanBase Cloud 需要独立验收。 [接入授权与指标口径](OCEANBASE.md)
+
 ## MySQL 8.4 LTS
 
 读取 InnoDB 缓冲池、等待和事务、SQL 指纹和原生复制通道及工作线程，支持文件慢日志。Linux x86_64 验收使用 MySQL Community Server 8.4.13，普通实例和两节点异步复制均保留原始与恢复证据。 [接入与权限](MYSQL_PREVIEW.md)
