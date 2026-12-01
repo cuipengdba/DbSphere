@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
 
 	storepkg "github.com/cuipengdba/dbsphere/internal/store"
 )
@@ -20,8 +22,13 @@ func handleAIUsage(w http.ResponseWriter, r *http.Request, db HealthStore, role 
 	if r.URL.Path != aiUsagePath {
 		return false
 	}
-	if r.Method != http.MethodGet || role != "admin" {
-		respond(w, http.StatusForbidden, map[string]string{"error": "需要平台管理员权限"})
+	if role != "admin" {
+		respond(w, http.StatusForbidden, map[string]string{"error": "需要管理员权限"})
+		return true
+	}
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		respond(w, http.StatusMethodNotAllowed, map[string]string{"error": "请求方法不可用"})
 		return true
 	}
 	store, ok := db.(aiUsageExportStore)
@@ -34,6 +41,7 @@ func handleAIUsage(w http.ResponseWriter, r *http.Request, db HealthStore, role 
 		respond(w, http.StatusServiceUnavailable, map[string]string{"error": "AI 用量导出暂不可用"})
 		return true
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("format") != "csv" {
 		respond(w, http.StatusOK, map[string]any{"rows": usage, "count": len(usage), "scope": storepkg.OrganizationFromContext(r.Context())})
 		return true
@@ -65,11 +73,21 @@ func handleAIUsage(w http.ResponseWriter, r *http.Request, db HealthStore, role 
 		if item.LatencyMs != nil {
 			latencyMs = strconv.FormatInt(*item.LatencyMs, 10)
 		}
-		_ = writer.Write([]string{item.InvocationID, item.EventID, item.ObservedAt, item.Organization,
-			item.Model, item.Purpose, item.Actor, item.Status, item.Reason, inputBytes, sourceCount,
+		_ = writer.Write([]string{item.InvocationID, item.EventID, item.ObservedAt.UTC().Format(time.RFC3339Nano), item.Organization,
+			aiUsageCSVText(item.Model), aiUsageCSVText(item.Purpose), aiUsageCSVText(item.Actor),
+			aiUsageCSVText(item.Status), aiUsageCSVText(item.Reason), inputBytes, sourceCount,
 			inputTokens, outputTokens, totalTokens, estimated, latencyMs,
 			strings.Join(item.EvidenceIDs, " ")})
 	}
 	writer.Flush()
 	return true
+}
+
+func aiUsageCSVText(value string) string {
+	trimmed := strings.TrimLeftFunc(value, unicode.IsSpace)
+	if strings.HasPrefix(value, "\t") || strings.HasPrefix(value, "\r") || strings.HasPrefix(value, "\n") ||
+		len(trimmed) > 0 && strings.ContainsRune("=+-@", rune(trimmed[0])) {
+		return "'" + value
+	}
+	return value
 }

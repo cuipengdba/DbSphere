@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -83,24 +82,12 @@ func Issue(data []byte, key ed25519.PrivateKey) ([]byte, error) {
 	if len(data) > MaxFileSize || len(key) != ed25519.PrivateKeySize || decode(data, &license) != nil || !valid(license) {
 		return nil, ErrInvalid
 	}
-	canonical, err := json.Marshal(license)
-	if err != nil {
-		return nil, err
-	}
-	sig := ed25519.Sign(key, append([]byte(domain), canonical...))
-	return json.Marshal(signedLicense{1, base64.StdEncoding.EncodeToString(canonical), base64.StdEncoding.EncodeToString(sig)})
+	return issueSigned(domain, license, key)
 }
 
 func Verify(data []byte, key ed25519.PublicKey) (License, error) {
 	var license License
-	var file signedLicense
-	if len(data) > MaxFileSize || len(key) != ed25519.PublicKeySize || decode(data, &file) != nil || file.Version != 1 {
-		return license, ErrInvalid
-	}
-	payload, payloadErr := base64.StdEncoding.Strict().DecodeString(file.Payload)
-	sig, sigErr := base64.StdEncoding.Strict().DecodeString(file.Signature)
-	if payloadErr != nil || sigErr != nil || !ed25519.Verify(key, append([]byte(domain), payload...), sig) ||
-		decode(payload, &license) != nil || !valid(license) {
+	if readSigned(domain, data, key, &license) != nil || !valid(license) {
 		return License{}, ErrInvalid
 	}
 	return license, nil

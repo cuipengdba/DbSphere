@@ -697,6 +697,7 @@
           <p id="ai-model-status" class="hint" role="status"></p>
           <p class="hint">测试只发送固定测试文本。使用远端接口时，请先在部署配置中授权该 HTTPS 来源。</p>
         </form>
+        <p><a class="ghost" href="/api/admin/ai-usage?format=csv" download>下载 AI 用量 CSV</a></p>
       </section>
       <section class="panel admin-only platform-only" data-view="settings" data-section-panel="platform" id="platform-panel" hidden><div class="section-head"><h2>平台副本和维护任务</h2><button id="platform-refresh" type="button" class="ghost">刷新</button></div><div id="platform-status-detail" class="list" aria-live="polite"></div></section>
       <section class="panel admin-only" data-view="settings" data-section-panel="organizations" hidden><div class="section-head"><h2>组织管理</h2></div><div id="organization-list" class="list"></div><form id="organization-form" class="response-form platform-only"><label>组织名称<input name="name" required minlength="2" maxlength="80"></label><button type="submit">创建组织</button></form></section>

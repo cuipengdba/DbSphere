@@ -48,6 +48,13 @@ func scopedPrincipalIDs(ctx context.Context, db HealthStore, config *AuthConfig,
 
 func authorizeOrganizationAdmin(w http.ResponseWriter, r *http.Request, db HealthStore, allowed map[string]bool) bool {
 	path := r.URL.Path
+	if match := aiPolicyPath.FindStringSubmatch(path); match != nil {
+		if match[1] == storepkg.OrganizationFromContext(r.Context()) {
+			return true
+		}
+		respond(w, http.StatusForbidden, map[string]string{"error": "需要当前组织的管理员权限"})
+		return false
+	}
 	if match := alertRuleReplayPath.FindStringSubmatch(path); match != nil {
 		if allowed[match[1]] {
 			return true
@@ -67,7 +74,7 @@ func authorizeOrganizationAdmin(w http.ResponseWriter, r *http.Request, db Healt
 			return false
 		}
 	}
-	if r.Method == http.MethodGet && (path == "/api/admin/access" || path == "/api/admin/organizations" || path == "/api/admin/organization-audit") ||
+	if r.Method == http.MethodGet && (path == "/api/admin/access" || path == "/api/admin/organizations" || path == "/api/admin/organization-audit" || path == aiUsagePath) ||
 		r.Method != http.MethodGet && (path == "/api/admin/accounts" || path == "/api/admin/teams" ||
 			accessAccountPath.MatchString(path) || accessTeamPath.MatchString(path)) {
 		return true

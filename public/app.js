@@ -4546,7 +4546,12 @@ function evidenceReviewPanel(event, showSource) {
     no_model: '规则核查 · 模型未接入', ready: '规则核查 · 可请求模型审核', model: '模型审核已记录',
     model_saved: '上次模型审核', model_unavailable: '模型暂不可用 · 显示规则核查',
     invalid_citations: '模型引用无法验证 · 显示规则核查', insufficient: '证据不足',
-    budget_exhausted: '当日模型预算已用完 · 显示规则核查'
+    budget_exhausted: '当日模型预算已用完 · 显示规则核查',
+    license_unavailable: '企业 AI 授权不可用 · 显示规则核查',
+    question_disabled: '组织未允许发送核查问题 · 显示规则核查',
+    queue_full: '审核队列已满 · 显示规则核查',
+    queue_timeout: '等待审核超时 · 显示规则核查',
+    policy_changed: '模型策略已更新 · 显示规则核查'
   };
   let loaded = false;
   const load = async (input, message = '') => {
@@ -4575,15 +4580,15 @@ function evidenceReviewPanel(event, showSource) {
         output.append(row);
       }
       if (review.result.uncertainty) output.append(cell('p', review.result.uncertainty, 'hint'));
+      if (review.result.promptVersion) output.append(cell('small', '提示词版本 ' + review.result.promptVersion, 'hint'));
       if (review.canRequest && review.status !== 'budget_exhausted') {
         const preview = cell('details', '', 'settings-details');
         preview.append(cell('summary', '预览送审证据 · ' + review.endpointModel),
-          cell('pre', JSON.stringify(review.sources, null, 2), 'ai-evidence-preview'));
+          cell('pre', JSON.stringify(review.sendSources || review.sources, null, 2), 'ai-evidence-preview'));
         const form = cell('form', '', 'ai-evidence-request');
         const question = Object.assign(document.createElement('textarea'), {maxLength: 400, rows: 2,
-          value: input?.question || ''});
-        accessField(form, '核查问题（可选）', question);
-        form.append(cell('small', '提交时发送预览中的证据及此处填写的问题。', 'hint'));
+          value: review.canSendQuestion === false ? '' : input?.question || ''});
+        if (review.canSendQuestion !== false) accessField(form, '核查问题（可选）', question);
         const analyze = cell('button', '请求模型审核', 'ghost small-button');
         analyze.type = 'submit';
         form.addEventListener('submit', event => {

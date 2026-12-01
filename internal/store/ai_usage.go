@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"time"
 )
 
 // AIUsageRow is an organization-scoped record of one model invocation. It
@@ -11,7 +12,7 @@ import (
 type AIUsageRow struct {
 	InvocationID string          `json:"invocationId"`
 	EventID      string          `json:"eventId"`
-	ObservedAt   string          `json:"observedAt"`
+	ObservedAt   time.Time       `json:"observedAt"`
 	Organization string          `json:"organizationId"`
 	Model        string          `json:"model"`
 	Purpose      string          `json:"purpose"`
@@ -29,9 +30,9 @@ type AIUsageRow struct {
 }
 
 func (s *Postgres) ExportAIUsage(ctx context.Context) ([]AIUsageRow, error) {
-	rows, err := s.pool.Query(ctx, `SELECT v.id::text,v.event_id::text,v.observed_at::text,
-		a.organization_id::text,v.payload_json->>'model',v.payload_json->>'purpose',
-		v.payload_json->>'actor',v.payload_json->>'status',v.payload_json->>'reason',
+	rows, err := s.pool.Query(ctx, `SELECT v.id::text,v.event_id::text,v.observed_at,
+		a.organization_id::text,coalesce(v.payload_json->>'model',''),coalesce(v.payload_json->>'purpose',''),
+		coalesce(v.payload_json->>'actor',''),coalesce(v.payload_json->>'status',''),coalesce(v.payload_json->>'reason',''),
 		NULLIF(v.payload_json->>'inputBytes','')::bigint,
 		NULLIF(v.payload_json->>'sourceCount','')::integer,
 		NULLIF(v.payload_json->>'inputTokens','')::integer,
@@ -39,7 +40,7 @@ func (s *Postgres) ExportAIUsage(ctx context.Context) ([]AIUsageRow, error) {
 		NULLIF(v.payload_json->>'totalTokens','')::integer,
 		CASE WHEN v.payload_json ? 'tokensEstimated' THEN (v.payload_json->>'tokensEstimated')::boolean END,
 		NULLIF(v.payload_json->>'latencyMs','')::bigint,
-		COALESCE(v.payload_json->'evidenceIds','[]'::jsonb)
+		COALESCE(nullif(v.payload_json->'evidenceIds','null'::jsonb),'[]'::jsonb)
 		FROM evidence v JOIN event_keys e ON e.id=v.event_id JOIN assets a ON a.id=e.asset_id
 		WHERE v.kind='ai_invocation'
 		AND (nullif($1,'') IS NULL OR a.organization_id=nullif($1,'')::uuid)
@@ -65,8 +66,4 @@ func (s *Postgres) ExportAIUsage(ctx context.Context) ([]AIUsageRow, error) {
 	}
 	return result, rows.Err()
 }
-
-var _ interface {
-	ExportAIUsage(context.Context) ([]AIUsageRow, error)
-} = (*Postgres)(nil)
 

@@ -32,6 +32,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "ai-license-issue" {
+		if err := issueAILicense(os.Args[2:]); err != nil {
+			log.Error("AI license issuance failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "site-summary" {
 		if len(os.Args) != 3 {
 			log.Error("use site-summary CONFIG")

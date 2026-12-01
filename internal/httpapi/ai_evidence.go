@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -51,12 +52,42 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 		respond(w, http.StatusServiceUnavailable, map[string]string{"error": "Evidence storage unavailable"})
 		return true
 	}
-	wire, err := json.Marshal(packet.Sources)
+	current, modelStateErr := auth.eventAI(r.Context(), db, eventID)
+	sourcePacket := packet.Sources
+	enterpriseStatus := ""
+	var policy ai.OrganizationPolicy
+	var enterpriseStore *storepkg.Postgres
+	var policyOrganization, policyRevision string
+	if pg, ok := db.(*storepkg.Postgres); ok && auth.AIRuntime != nil {
+		organization, scopeErr := pg.EventOrganization(r.Context(), eventID)
+		if scopeErr == nil {
+			var raw string
+			raw, scopeErr = pg.AIOrganizationPolicy(r.Context(), organization)
+			if scopeErr == nil && raw != "" {
+				configuredPolicy, state, policyErr := auth.AIRuntime.OpenOrganizationPolicy(raw)
+				defer state.CloseIdleConnections()
+				policy, enterpriseStore, policyOrganization, policyRevision = configuredPolicy, pg, organization, raw
+				current, modelStateErr = state, policyErr
+				sourcePacket = policy.ProjectEvidence(packet.Sources)
+				if !policy.SendQuestion {
+					enterpriseStatus = "question_disabled"
+				}
+				license, licenseErr := pg.AIEntitlementStatus(r.Context())
+				if licenseErr != nil || license.Status != "active" {
+					current.Client = nil
+					enterpriseStatus = "license_unavailable"
+				}
+			}
+		}
+		if scopeErr != nil {
+			current.Client, modelStateErr = nil, scopeErr
+		}
+	}
+	wire, err := json.Marshal(sourcePacket)
 	if err != nil {
 		respond(w, http.StatusServiceUnavailable, map[string]string{"error": "Evidence packet unavailable"})
 		return true
 	}
-	current, modelStateErr := auth.eventAI(r.Context(), db, eventID)
 	if current.Settings.DailyLimit == 0 {
 		current.Settings.DailyLimit = auth.AIDailyLimit
 	}
@@ -78,13 +109,16 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 	}
 	reply := map[string]any{"eventId": eventID, "assetId": packet.AssetID, "sources": packet.Sources,
 		"result": packet.Fallback, "inputBytes": len(wire), "maxInputBytes": ai.MaxReviewBytes, "dailyLimit": current.Settings.DailyLimit,
-		"preview": preview, "endpointModel": current.Settings.Model}
-	reply["canRequest"] = current.Client != nil && len(packet.Sources) > 0 && len(wire) <= ai.MaxReviewBytes && (role == "admin" || role == "operator")
+		"preview": preview, "endpointModel": current.Settings.Model, "sendSources": sourcePacket,
+		"canSendQuestion": enterpriseStatus != "question_disabled"}
+	reply["canRequest"] = current.Client != nil && len(sourcePacket) > 0 && len(wire) <= ai.MaxReviewBytes && (role == "admin" || role == "operator")
 	switch {
 	case len(packet.Sources) == 0 || len(wire) > ai.MaxReviewBytes:
 		reply["status"] = "insufficient"
 	case modelStateErr != nil || current.Invalid:
 		reply["status"] = "model_unavailable"
+	case enterpriseStatus == "license_unavailable":
+		reply["status"] = enterpriseStatus
 	case current.Client == nil:
 		reply["status"] = "no_model"
 	case r.Method == http.MethodGet && packet.Latest != nil:
@@ -93,6 +127,29 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 	case r.Method == http.MethodGet:
 		reply["status"] = "ready"
 	default:
+		question := strings.TrimSpace(input.Question)
+		if enterpriseStatus == "question_disabled" && question != "" {
+			reply["status"] = enterpriseStatus
+			respond(w, http.StatusOK, reply)
+			return true
+		}
+		var queueTokens int
+		if enterpriseStore != nil {
+			reserved := len(wire)*2 + len(question)*6 + 2048 + ai.MaxReviewOutputTokens
+			queueID, status := enterAIEvidenceQueue(r.Context(), enterpriseStore, policyOrganization, policyRevision, policy, reserved)
+			if status != "" {
+				reply["status"] = status
+				respond(w, http.StatusOK, reply)
+				return true
+			}
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+				defer cancel()
+				if err := enterpriseStore.EndAIReview(ctx, policyOrganization, queueID, &queueTokens); err != nil {
+					slog.Warn("enterprise AI queue completion failed", "error", err)
+				}
+			}()
+		}
 		invocation, err := store.ReserveAIEvidenceReview(r.Context(), eventID, current.Client.Model(), current.Settings.DailyLimit)
 		if errors.Is(err, storepkg.ErrAIBudgetExceeded) {
 			reply["status"] = "budget_exhausted"
@@ -103,9 +160,12 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 			respond(w, http.StatusServiceUnavailable, map[string]string{"error": "Evidence review audit unavailable"})
 			return true
 		}
-		question := strings.TrimSpace(input.Question)
 		started := time.Now()
-		review, modelErr := current.Client.ReviewEvidence(r.Context(), packet.Sources, question)
+		review, modelErr := current.Client.ReviewEvidence(r.Context(), sourcePacket, question)
+		queueTokens = review.Usage.TotalTokens
+		if modelErr != nil && queueTokens == 0 {
+			queueTokens = (len(wire)+len(question)+3)/4 + ai.MaxReviewOutputTokens
+		}
 		reason := ""
 		var accepted *ai.EvidenceReview
 		switch {

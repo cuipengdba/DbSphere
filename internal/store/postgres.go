@@ -22,6 +22,7 @@ type Postgres struct {
 	eventRetentionDays            int
 	operationsWebhookOrganization string
 	entitlementKey                ed25519.PublicKey
+	aiEntitlementKey              ed25519.PublicKey
 	tracePodMu                    sync.Mutex
 	tracePodCache                 map[string]tracePodCacheEntry
 	containerStorage              collector.ContainerStorageConfig
@@ -579,6 +580,15 @@ func (s *Postgres) Migrate(ctx context.Context) error {
 	}
 	if err := migrateEntitlement(ctx, tx); err != nil {
 		return fmt.Errorf("migrate deployment entitlement: %w", err)
+	}
+	if err := migrateAIEntitlement(ctx, tx); err != nil {
+		return fmt.Errorf("migrate enterprise AI entitlement: %w", err)
+	}
+	if err := migrateAIOrganizationPolicies(ctx, tx); err != nil {
+		return fmt.Errorf("migrate enterprise AI organization policies: %w", err)
+	}
+	if err := migrateAIQueue(ctx, tx); err != nil {
+		return fmt.Errorf("migrate enterprise AI queue: %w", err)
 	}
 	if err := seedGoRules(ctx, tx); err != nil {
 		return fmt.Errorf("seed supported Go alert rules: %w", err)

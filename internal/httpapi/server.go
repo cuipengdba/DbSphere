@@ -908,6 +908,12 @@ func New(store HealthStore, auth ...AuthConfig) http.Handler {
 		if handleAIUsage(w, r, store, role) {
 			return
 		}
+		if handleAIEntitlement(w, r.WithContext(storepkg.WithAccessActor(r.Context(), actor)), store, role) {
+			return
+		}
+		if handleAIOrganizationPolicy(w, r, store, credentials.AIRuntime, role) {
+			return
+		}
 		if handleAIEvidenceReview(w, r, store, credentials, role) {
 			return
 		}
