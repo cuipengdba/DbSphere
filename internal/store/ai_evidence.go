@@ -310,7 +310,7 @@ func (s *Postgres) ReserveAIEvidenceReview(ctx context.Context, event, model str
 }
 
 func (s *Postgres) CompleteAIEvidenceReview(ctx context.Context, event, invocation, reason string, sourceCount, bytes int,
-	review *ai.EvidenceReview) error {
+	review *ai.EvidenceReview, usage ai.Usage, latency time.Duration) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -336,8 +336,16 @@ func (s *Postgres) CompleteAIEvidenceReview(ctx context.Context, event, invocati
 			return ai.ErrInvalidEvidence
 		}
 	}
-	payload, err := json.Marshal(map[string]any{"status": state, "reason": reason, "evidenceIds": cited,
-		"inputBytes": bytes, "sourceCount": sourceCount})
+	audit := map[string]any{"status": state, "reason": reason, "evidenceIds": cited,
+		"inputBytes": bytes, "sourceCount": sourceCount, "latencyMs": latency.Milliseconds()}
+	if usage.TotalTokens > 0 {
+		audit["inputTokens"], audit["outputTokens"], audit["totalTokens"] = usage.InputTokens, usage.OutputTokens, usage.TotalTokens
+		audit["tokensEstimated"] = usage.Estimated
+	}
+	if review != nil {
+		audit["topic"], audit["promptVersion"] = review.Topic, review.PromptVersion
+	}
+	payload, err := json.Marshal(audit)
 	if err != nil {
 		return err
 	}
@@ -361,25 +369,4 @@ func (s *Postgres) CompleteAIEvidenceReview(ctx context.Context, event, invocati
 		}
 	}
 	return tx.Commit(ctx)
-}
-
-func (s *Postgres) RecordAIEvidenceUsage(ctx context.Context, event, invocation string, usage ai.Usage, latency time.Duration) error {
-	payload, err := json.Marshal(map[string]any{
-		"inputTokens": usage.InputTokens, "outputTokens": usage.OutputTokens,
-		"totalTokens": usage.TotalTokens, "tokensEstimated": usage.Estimated,
-		"latencyMs": latency.Milliseconds(),
-	})
-	if err != nil {
-		return err
-	}
-	result, err := s.pool.Exec(ctx, `UPDATE evidence SET payload_json=payload_json || $3::jsonb
-		WHERE id=$1 AND event_id=$2 AND kind='ai_invocation' AND payload_json->>'purpose'='evidence_review'`,
-		invocation, event, payload)
-	if err != nil {
-		return err
-	}
-	if result.RowsAffected() != 1 {
-		return ErrEventNotFound
-	}
-	return nil
 }

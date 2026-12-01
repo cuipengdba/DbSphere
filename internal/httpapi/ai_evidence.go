@@ -22,10 +22,7 @@ var eventReviewPath = regexp.MustCompile("^/api/events/(" + accessUUID + ")/ai-e
 type aiEvidenceReviewStore interface {
 	PrepareAIEvidenceReview(context.Context, string) (storepkg.EvidenceReviewContext, error)
 	ReserveAIEvidenceReview(context.Context, string, string, int) (string, error)
-	CompleteAIEvidenceReview(context.Context, string, string, string, int, int, *ai.EvidenceReview) error
-}
-type aiEvidenceUsageRecorder interface {
-	RecordAIEvidenceUsage(context.Context, string, string, ai.Usage, time.Duration) error
+	CompleteAIEvidenceReview(context.Context, string, string, string, int, int, *ai.EvidenceReview, ai.Usage, time.Duration) error
 }
 
 func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthStore, auth *AuthConfig, role string) bool {
@@ -191,6 +188,7 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 			modelTopic = topic
 		}
 		review, modelErr := current.Client.ReviewEvidenceTopic(r.Context(), sourcePacket, question, modelTopic, references)
+		latency := time.Since(started)
 		queueTokens = review.Usage.TotalTokens
 		if modelErr != nil && queueTokens == 0 {
 			queueTokens = (inputSize+len(question)+3)/4 + ai.MaxReviewOutputTokens
@@ -207,12 +205,9 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer cancel()
-		if err := store.CompleteAIEvidenceReview(ctx, eventID, invocation, reason, len(packet.Sources), inputSize+len(question), accepted); err != nil {
+		if err := store.CompleteAIEvidenceReview(ctx, eventID, invocation, reason, len(packet.Sources), inputSize+len(question), accepted, review.Usage, latency); err != nil {
 			respond(w, http.StatusServiceUnavailable, map[string]string{"error": "Evidence review audit unavailable"})
 			return true
-		}
-		if recorder, ok := store.(aiEvidenceUsageRecorder); ok {
-			_ = recorder.RecordAIEvidenceUsage(ctx, eventID, invocation, review.Usage, time.Since(started))
 		}
 		if accepted != nil {
 			reply["status"] = "model"

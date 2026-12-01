@@ -127,19 +127,20 @@ func (c *Client) ReviewEvidenceTopic(ctx context.Context, sources []ReviewSource
 		return EvidenceReview{}, ErrUnavailable
 	}
 	content, usage, err := c.completion(ctx, c.reviewHTTP, body, false)
+	metered := EvidenceReview{Usage: usage}
 	if err != nil {
-		return EvidenceReview{}, err
+		return metered, err
 	}
 	var result EvidenceReview
 	decoder := json.NewDecoder(strings.NewReader(content))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&result) != nil || !validReviewText(result.Uncertainty, 300) ||
 		len(result.Claims) < 1 || len(result.Claims) > 6 {
-		return EvidenceReview{}, ErrUnavailable
+		return metered, ErrUnavailable
 	}
 	var extra any
 	if decoder.Decode(&extra) != io.EOF {
-		return EvidenceReview{}, ErrUnavailable
+		return metered, ErrUnavailable
 	}
 	allowed := map[string]bool{}
 	for _, id := range ids {
@@ -154,15 +155,15 @@ func (c *Client) ReviewEvidenceTopic(ctx context.Context, sources []ReviewSource
 		case "verification":
 			verification = true
 		default:
-			return EvidenceReview{}, ErrUnavailable
+			return metered, ErrUnavailable
 		}
 		if !validReviewText(claim.Text, 220) || len(claim.EvidenceIDs) < 1 || len(claim.EvidenceIDs) > 4 {
-			return EvidenceReview{}, ErrUnavailable
+			return metered, ErrUnavailable
 		}
 		seen := map[string]bool{}
 		for _, id := range claim.EvidenceIDs {
 			if !allowed[id] || seen[id] {
-				return EvidenceReview{}, ErrInvalidEvidence
+				return metered, ErrInvalidEvidence
 			}
 			seen[id] = true
 		}

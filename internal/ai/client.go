@@ -203,7 +203,8 @@ func (c *Client) completion(ctx context.Context, client *http.Client, requestBod
 	}
 	usage := Usage{InputTokens: completion.Usage.PromptTokens, OutputTokens: completion.Usage.CompletionTokens,
 		TotalTokens: completion.Usage.TotalTokens}
-	if usage.InputTokens < 1 || usage.OutputTokens < 1 || usage.TotalTokens < 1 {
+	if usage.InputTokens < 1 || usage.OutputTokens < 1 || usage.InputTokens > 1_000_000 ||
+		usage.OutputTokens > 1_000_000 || usage.TotalTokens != usage.InputTokens+usage.OutputTokens {
 		usage.InputTokens = (len(requestBody) + 3) / 4
 		usage.OutputTokens = (len([]byte(choice.Message.Content)) + 3) / 4
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens

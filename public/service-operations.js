@@ -338,10 +338,10 @@ window.DbSphereServiceOperations = (() => {
             return;
           }
           preview.append(node('p', `模型 ${review.endpointModel} · 同事件证据 ${review.sources.length} 项`, 'hint'),
-            node('pre', JSON.stringify(review.sources, null, 2), 'ai-evidence-preview'),
+            node('pre', JSON.stringify({sources:review.sendSources || review.sources,runbooks:review.runbooks || []}, null, 2), 'ai-evidence-preview'),
             button('生成 AI 复盘草稿', () => void perform(async () => {
               const result = await api(aiPath, 'POST', {preview:review.preview,
-                question:'请根据已送审的事件证据整理影响、处置和恢复记录，分别指出候选解释、反证和缺采。'});
+                question:review.canSendQuestion === false ? '' : '请根据已送审的事件证据整理影响、处置和恢复记录，分别指出候选解释、反证和缺采。'});
               if (result.status === 'model' && uuid.test(result.invocationId || '')) await save('draft', result.invocationId);
               else message.textContent = '模型未能返回可核验的复盘内容。可继续使用人工复盘。';
             })));
