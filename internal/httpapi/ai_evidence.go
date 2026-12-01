@@ -23,6 +23,9 @@ type aiEvidenceReviewStore interface {
 	ReserveAIEvidenceReview(context.Context, string, string, int) (string, error)
 	CompleteAIEvidenceReview(context.Context, string, string, string, int, int, *ai.EvidenceReview) error
 }
+type aiEvidenceUsageRecorder interface {
+	RecordAIEvidenceUsage(context.Context, string, string, ai.Usage, time.Duration) error
+}
 
 func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthStore, auth *AuthConfig, role string) bool {
 	match := eventReviewPath.FindStringSubmatch(r.URL.Path)
@@ -101,6 +104,7 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 			return true
 		}
 		question := strings.TrimSpace(input.Question)
+		started := time.Now()
 		review, modelErr := current.Client.ReviewEvidence(r.Context(), packet.Sources, question)
 		reason := ""
 		var accepted *ai.EvidenceReview
@@ -117,6 +121,9 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 		if err := store.CompleteAIEvidenceReview(ctx, eventID, invocation, reason, len(packet.Sources), len(wire)+len(question), accepted); err != nil {
 			respond(w, http.StatusServiceUnavailable, map[string]string{"error": "Evidence review audit unavailable"})
 			return true
+		}
+		if recorder, ok := store.(aiEvidenceUsageRecorder); ok {
+			_ = recorder.RecordAIEvidenceUsage(ctx, eventID, invocation, review.Usage, time.Since(started))
 		}
 		if accepted != nil {
 			reply["status"] = "model"

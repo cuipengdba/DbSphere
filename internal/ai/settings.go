@@ -302,7 +302,7 @@ func (r *Runtime) Probe(ctx context.Context, expected string, input Settings, ke
 		return err
 	}
 	// A nonempty, token-limited reply still proves that the connection works.
-	answer, err := client.completion(ctx, client.http, wire, true)
+	answer, _, err := client.completion(ctx, client.http, wire, true)
 	if err != nil || strings.TrimSpace(answer) == "" {
 		return ErrUnavailable
 	}

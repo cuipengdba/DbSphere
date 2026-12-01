@@ -104,6 +104,9 @@ type EventAIStore interface {
 	ReserveAIQuestionInvocation(context.Context, string, string, int) (string, error)
 	CompleteAIInvocation(context.Context, string, string, string, []string) error
 }
+type AIUsageRecorder interface {
+	RecordAIUsage(context.Context, string, string, ai.Usage, time.Duration) error
+}
 type WorkOrderStore interface {
 	EventWorkOrders(context.Context, string) (any, error)
 	DecideWorkOrder(context.Context, string, string) (json.RawMessage, error)
@@ -902,6 +905,9 @@ func New(store HealthStore, auth ...AuthConfig) http.Handler {
 		if handleAISettings(w, r, credentials, role) {
 			return
 		}
+		if handleAIUsage(w, r, store, role) {
+			return
+		}
 		if handleAIEvidenceReview(w, r, store, credentials, role) {
 			return
 		}
@@ -1205,6 +1211,7 @@ func New(store HealthStore, auth ...AuthConfig) http.Handler {
 				}
 				var result ai.Result
 				var modelErr error
+				started := time.Now()
 				if questionMode {
 					result, modelErr = current.Client.Answer(r.Context(), prompt, question, ids)
 				} else {
@@ -1220,6 +1227,9 @@ func New(store HealthStore, auth ...AuthConfig) http.Handler {
 				if err := aiStore.CompleteAIInvocation(auditCtx, match[1], invocationID, status, cited); err != nil {
 					respond(w, http.StatusServiceUnavailable, map[string]string{"error": "AI audit unavailable"})
 					return
+				}
+				if recorder, ok := store.(AIUsageRecorder); ok {
+					_ = recorder.RecordAIUsage(auditCtx, match[1], invocationID, result.Usage, time.Since(started))
 				}
 				if modelErr != nil {
 					respond(w, http.StatusServiceUnavailable, map[string]string{"error": "AI analysis unavailable; rule-based diagnosis remains available"})

@@ -41,6 +41,7 @@ type EvidenceReview struct {
 	Claims      []ReviewClaim `json:"claims"`
 	Uncertainty string        `json:"uncertainty"`
 	Model       string        `json:"model,omitempty"`
+	Usage       Usage         `json:"usage"`
 }
 
 func evidenceSchema(ids []string) map[string]any {
@@ -94,7 +95,7 @@ func (c *Client) ReviewEvidence(ctx context.Context, sources []ReviewSource, que
 	if err != nil {
 		return EvidenceReview{}, ErrUnavailable
 	}
-	content, err := c.completion(ctx, c.reviewHTTP, body, false)
+	content, usage, err := c.completion(ctx, c.reviewHTTP, body, false)
 	if err != nil {
 		return EvidenceReview{}, err
 	}
@@ -141,6 +142,7 @@ func (c *Client) ReviewEvidence(ctx context.Context, sources []ReviewSource, que
 			EvidenceIDs: []string{result.Claims[0].EvidenceIDs[0]}})
 	}
 	result.Model = c.model
+	result.Usage = usage
 	return result, nil
 }
 

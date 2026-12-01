@@ -57,7 +57,7 @@ func TestAIRejectsInventedEvidenceAndKeepsProviderSecretOutOfResult(t *testing.T
 		t.Fatal(err)
 	}
 	result, err := client.Analyze(context.Background(), "事件证据 evidence-1", []string{"evidence-1"})
-	if err != nil || result.Model != "test-model" || len(result.EvidenceIDs) != 1 ||
+	if err != nil || result.Model != "test-model" || len(result.EvidenceIDs) != 1 || result.Usage.TotalTokens < 1 ||
 		strings.Contains(result.Summary, "test-secret") {
 		t.Fatalf("valid AI result rejected or secret leaked: %+v %v", result, err)
 	}

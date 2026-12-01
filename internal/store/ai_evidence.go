@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/cuipengdba/dbsphere/internal/ai"
 	"github.com/jackc/pgx/v5"
@@ -360,4 +361,25 @@ func (s *Postgres) CompleteAIEvidenceReview(ctx context.Context, event, invocati
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+func (s *Postgres) RecordAIEvidenceUsage(ctx context.Context, event, invocation string, usage ai.Usage, latency time.Duration) error {
+	payload, err := json.Marshal(map[string]any{
+		"inputTokens": usage.InputTokens, "outputTokens": usage.OutputTokens,
+		"totalTokens": usage.TotalTokens, "tokensEstimated": usage.Estimated,
+		"latencyMs": latency.Milliseconds(),
+	})
+	if err != nil {
+		return err
+	}
+	result, err := s.pool.Exec(ctx, `UPDATE evidence SET payload_json=payload_json || $3::jsonb
+		WHERE id=$1 AND event_id=$2 AND kind='ai_invocation' AND payload_json->>'purpose'='evidence_review'`,
+		invocation, event, payload)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() != 1 {
+		return ErrEventNotFound
+	}
+	return nil
 }

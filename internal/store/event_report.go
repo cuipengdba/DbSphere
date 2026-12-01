@@ -733,3 +733,23 @@ func writeComparisonMarkdown(out *strings.Builder, data eventReportData) {
 		out.WriteByte('\n')
 	}
 }
+
+func (s *Postgres) RecordAIUsage(ctx context.Context, eventID, invocationID string, usage ai.Usage, latency time.Duration) error {
+	payload, err := json.Marshal(map[string]any{
+		"inputTokens": usage.InputTokens, "outputTokens": usage.OutputTokens,
+		"totalTokens": usage.TotalTokens, "tokensEstimated": usage.Estimated,
+		"latencyMs": latency.Milliseconds(),
+	})
+	if err != nil {
+		return err
+	}
+	result, err := s.pool.Exec(ctx, `UPDATE evidence SET payload_json=payload_json || $3::jsonb
+		WHERE id=$1 AND event_id=$2 AND kind='ai_invocation'`, invocationID, eventID, payload)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() != 1 {
+		return ErrEventNotFound
+	}
+	return nil
+}

@@ -1,0 +1,75 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/csv"
+	"net/http"
+	"strconv"
+	"strings"
+
+	storepkg "github.com/cuipengdba/dbsphere/internal/store"
+)
+
+const aiUsagePath = "/api/admin/ai-usage"
+
+type aiUsageExportStore interface {
+	ExportAIUsage(context.Context) ([]storepkg.AIUsageRow, error)
+}
+
+func handleAIUsage(w http.ResponseWriter, r *http.Request, db HealthStore, role string) bool {
+	if r.URL.Path != aiUsagePath {
+		return false
+	}
+	if r.Method != http.MethodGet || role != "admin" {
+		respond(w, http.StatusForbidden, map[string]string{"error": "需要平台管理员权限"})
+		return true
+	}
+	store, ok := db.(aiUsageExportStore)
+	if !ok {
+		respond(w, http.StatusNotImplemented, map[string]string{"error": "AI 用量导出暂不可用"})
+		return true
+	}
+	usage, err := store.ExportAIUsage(r.Context())
+	if err != nil {
+		respond(w, http.StatusServiceUnavailable, map[string]string{"error": "AI 用量导出暂不可用"})
+		return true
+	}
+	if r.URL.Query().Get("format") != "csv" {
+		respond(w, http.StatusOK, map[string]any{"rows": usage, "count": len(usage), "scope": storepkg.OrganizationFromContext(r.Context())})
+		return true
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="dbsphere-ai-usage.csv"`)
+	writer := csv.NewWriter(w)
+	_ = writer.Write([]string{"invocationId", "eventId", "observedAt", "organizationId", "model", "purpose", "actor", "status", "reason", "inputBytes", "sourceCount", "inputTokens", "outputTokens", "totalTokens", "tokensEstimated", "latencyMs", "evidenceIds"})
+	for _, item := range usage {
+		inputBytes, sourceCount, inputTokens, outputTokens, totalTokens, estimated, latencyMs := "", "", "", "", "", "", ""
+		if item.InputBytes != nil {
+			inputBytes = strconv.FormatInt(*item.InputBytes, 10)
+		}
+		if item.SourceCount != nil {
+			sourceCount = strconv.Itoa(*item.SourceCount)
+		}
+		if item.InputTokens != nil {
+			inputTokens = strconv.Itoa(*item.InputTokens)
+		}
+		if item.OutputTokens != nil {
+			outputTokens = strconv.Itoa(*item.OutputTokens)
+		}
+		if item.TotalTokens != nil {
+			totalTokens = strconv.Itoa(*item.TotalTokens)
+		}
+		if item.Estimated != nil {
+			estimated = strconv.FormatBool(*item.Estimated)
+		}
+		if item.LatencyMs != nil {
+			latencyMs = strconv.FormatInt(*item.LatencyMs, 10)
+		}
+		_ = writer.Write([]string{item.InvocationID, item.EventID, item.ObservedAt, item.Organization,
+			item.Model, item.Purpose, item.Actor, item.Status, item.Reason, inputBytes, sourceCount,
+			inputTokens, outputTokens, totalTokens, estimated, latencyMs,
+			strings.Join(item.EvidenceIDs, " ")})
+	}
+	writer.Flush()
+	return true
+}

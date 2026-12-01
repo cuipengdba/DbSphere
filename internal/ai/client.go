@@ -45,6 +45,14 @@ type Result struct {
 	SuggestedChecks []string `json:"suggestedChecks"`
 	Model           string   `json:"model"`
 	Notice          string   `json:"notice"`
+	Usage           Usage    `json:"usage"`
+}
+
+type Usage struct {
+	InputTokens  int  `json:"inputTokens"`
+	OutputTokens int  `json:"outputTokens"`
+	TotalTokens  int  `json:"totalTokens"`
+	Estimated    bool `json:"estimated"`
 }
 
 func isLocalEndpoint(u *url.URL) bool {
@@ -117,7 +125,7 @@ func (c *Client) Analyze(ctx context.Context, evidence string, allowedIDs []stri
 	if err != nil {
 		return Result{}, ErrUnavailable
 	}
-	content, err := c.completion(ctx, c.http, requestBody, false)
+	content, usage, err := c.completion(ctx, c.http, requestBody, false)
 	if err != nil {
 		return Result{}, err
 	}
@@ -146,14 +154,15 @@ func (c *Client) Analyze(ctx context.Context, evidence string, allowedIDs []stri
 		}
 	}
 	result.Model = c.model
+	result.Usage = usage
 	result.Notice = "AI 建议仅供排查，须以原始证据和人工验证为准。"
 	return result, nil
 }
 
-func (c *Client) completion(ctx context.Context, client *http.Client, requestBody []byte, allowTokenLimit bool) (string, error) {
+func (c *Client) completion(ctx context.Context, client *http.Client, requestBody []byte, allowTokenLimit bool) (string, Usage, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(requestBody))
 	if err != nil {
-		return "", ErrUnavailable
+		return "", Usage{}, ErrUnavailable
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if c.apiKey != "" {
@@ -161,17 +170,22 @@ func (c *Client) completion(ctx context.Context, client *http.Client, requestBod
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return "", ErrUnavailable
+		return "", Usage{}, ErrUnavailable
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", ErrUnavailable
+		return "", Usage{}, ErrUnavailable
 	}
 	limited, err := io.ReadAll(io.LimitReader(response.Body, 32769))
 	if err != nil || len(limited) > 32768 {
-		return "", ErrUnavailable
+		return "", Usage{}, ErrUnavailable
 	}
 	var completion struct {
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+		} `json:"usage"`
 		Choices []struct {
 			FinishReason string `json:"finish_reason"`
 			Message      struct {
@@ -180,12 +194,20 @@ func (c *Client) completion(ctx context.Context, client *http.Client, requestBod
 		} `json:"choices"`
 	}
 	if json.Unmarshal(limited, &completion) != nil || len(completion.Choices) != 1 {
-		return "", ErrUnavailable
+		return "", Usage{}, ErrUnavailable
 	}
 	choice := completion.Choices[0]
 	if choice.FinishReason != "" && choice.FinishReason != "stop" &&
 		!(allowTokenLimit && choice.FinishReason == "length") {
-		return "", ErrUnavailable
+		return "", Usage{}, ErrUnavailable
 	}
-	return choice.Message.Content, nil
+	usage := Usage{InputTokens: completion.Usage.PromptTokens, OutputTokens: completion.Usage.CompletionTokens,
+		TotalTokens: completion.Usage.TotalTokens}
+	if usage.InputTokens < 1 || usage.OutputTokens < 1 || usage.TotalTokens < 1 {
+		usage.InputTokens = (len(requestBody) + 3) / 4
+		usage.OutputTokens = (len([]byte(choice.Message.Content)) + 3) / 4
+		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
+		usage.Estimated = true
+	}
+	return choice.Message.Content, usage, nil
 }
