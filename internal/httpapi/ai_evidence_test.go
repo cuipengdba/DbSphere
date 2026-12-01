@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/cuipengdba/dbsphere/internal/ai"
 	"github.com/cuipengdba/dbsphere/internal/assets"
+	"github.com/cuipengdba/dbsphere/internal/entitlement"
 	"github.com/cuipengdba/dbsphere/internal/security"
 	"github.com/cuipengdba/dbsphere/internal/store"
 	"github.com/jackc/pgx/v5"
@@ -157,6 +160,10 @@ func TestPG18AIEvidenceReviewModesAndOrgBoundary(t *testing.T) {
 		if !strings.Contains(sourceText, known) || !strings.Contains(sourceText, `"value":42`) {
 			t.Error("allowed numeric evidence omitted")
 		}
+		if turn == 4 && (!strings.Contains(sourceText, "APPROVED RUNBOOK") ||
+			strings.Contains(sourceText, `"sampleId"`) || strings.Contains(sourceText, `"observedAt"`)) {
+			t.Error("enterprise policy did not project the approved fields and runbook")
+		}
 		if turn == 2 {
 			<-r.Context().Done()
 			return
@@ -172,7 +179,7 @@ func TestPG18AIEvidenceReviewModesAndOrgBoundary(t *testing.T) {
 		data, _ := json.Marshal(report)
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{
 			map[string]any{"finish_reason": "stop", "message": map[string]string{"content": string(data)}},
-		}})
+		}, "usage": map[string]int{"prompt_tokens": 150, "completion_tokens": 50, "total_tokens": 200}})
 	}))
 	defer model.Close()
 	client, err := ai.New(ai.Config{URL: model.URL + "/v1/chat/completions", Model: "review-qa", ReviewSchema: true, ReviewTimeout: time.Second})
@@ -205,4 +212,56 @@ func TestPG18AIEvidenceReviewModesAndOrgBoundary(t *testing.T) {
 	}
 	t.Logf("event=%s evidence=%s invocation=%v modelCalls=%d saved=%d failed=%d orgScoped=true",
 		local, known, accepted["invocationId"], requests.Load(), saved, failed)
+
+	runtime, err := ai.NewRuntime(pg, key, ai.Settings{}, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enterprise := New(pg, AuthConfig{MasterKey: key, PasswordHash: hash, AIRuntime: runtime, AIDailyLimit: 20})
+	policyPath := "/api/admin/ai-organizations/" + organizationA.ID
+	policyState := call(enterprise, adminA, "GET", policyPath, nil, 200)
+	var state struct{ Revision string }
+	if err := json.Unmarshal(policyState.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	call(enterprise, adminA, "GET", "/api/admin/ai-organizations/"+organizationB.ID, nil, 403)
+	call(enterprise, adminA, "PUT", policyPath, map[string]any{
+		"revision": state.Revision, "endpoint": model.URL + "/v1/chat/completions", "model": "enterprise-qa",
+		"enabled": true, "reviewSchema": true, "dailyLimit": 20, "reviewSeconds": 3,
+		"sendMetrics": true, "sendRunbooks": true, "concurrency": 1, "queueSize": 1, "dailyTokens": 10000,
+	}, 200)
+	call(enterprise, adminA, "PUT", policyPath+"/runbooks/event", ai.RunbookReference{Title: "QA", Excerpt: "APPROVED RUNBOOK"}, 200)
+	_ = read(enterprise, adminA, "GET", local, "license_unavailable")
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg.ConfigureAIEntitlement(public)
+	license, err := pg.AIEntitlementStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	claims, err := json.Marshal(entitlement.AILicense{Deployment: license.DeploymentID, Sequence: 1,
+		IssuedAt: now.Add(-time.Minute), StartsAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := entitlement.IssueAI(claims, private)
+	if err != nil || pg.ImportAIEntitlement(ctx, signed) != nil {
+		t.Fatalf("enterprise issuer or import failed: %v", err)
+	}
+	preview := read(enterprise, adminA, "GET", local, "model_saved")
+	submitted := map[string]any{"preview": preview["preview"]}
+	response := call(enterprise, adminA, "POST", route(local), submitted, 200)
+	if !strings.Contains(response.Body.String(), `"model":"enterprise-qa"`) ||
+		!strings.Contains(response.Body.String(), `"promptVersion":"event-review-v2"`) ||
+		requests.Load() != 4 {
+		t.Fatalf("enterprise review did not reach the licensed model: %s", response.Body)
+	}
+	usage := call(enterprise, adminA, "GET", aiUsagePath, nil, 200)
+	if !strings.Contains(usage.Body.String(), `"totalTokens":200`) || strings.Contains(usage.Body.String(), organizationB.ID) {
+		t.Fatalf("enterprise usage or organization boundary incorrect: %s", usage.Body)
+	}
+	t.Log("enterprise license, encrypted organization policy, projected evidence, runbook and token export verified")
 }

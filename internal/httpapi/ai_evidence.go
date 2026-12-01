@@ -43,6 +43,14 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 		return true
 	}
 	eventID := match[1]
+	topic := r.URL.Query().Get("topic")
+	if topic == "" {
+		topic = "event"
+	}
+	if ai.ReviewTopics[topic] == "" {
+		respond(w, http.StatusBadRequest, map[string]string{"error": "未知的审核专题"})
+		return true
+	}
 	packet, err := store.PrepareAIEvidenceReview(r.Context(), eventID)
 	switch {
 	case errors.Is(err, storepkg.ErrEventNotFound):
@@ -58,6 +66,7 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 	var policy ai.OrganizationPolicy
 	var enterpriseStore *storepkg.Postgres
 	var policyOrganization, policyRevision string
+	var references []ai.RunbookReference
 	if pg, ok := db.(*storepkg.Postgres); ok && auth.AIRuntime != nil {
 		organization, scopeErr := pg.EventOrganization(r.Context(), eventID)
 		if scopeErr == nil {
@@ -69,6 +78,13 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 				policy, enterpriseStore, policyOrganization, policyRevision = configuredPolicy, pg, organization, raw
 				current, modelStateErr = state, policyErr
 				sourcePacket = policy.ProjectEvidence(packet.Sources)
+				if policy.SendRunbooks {
+					reference, err := pg.AIRunbook(r.Context(), organization, topic)
+					scopeErr = err
+					if reference.Excerpt != "" {
+						references = append(references, reference)
+					}
+				}
 				if !policy.SendQuestion {
 					enterpriseStatus = "question_disabled"
 				}
@@ -91,7 +107,8 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 	if current.Settings.DailyLimit == 0 {
 		current.Settings.DailyLimit = auth.AIDailyLimit
 	}
-	identity := sha256.Sum256([]byte(eventID + "\n" + current.Revision + "\n" + string(wire)))
+	referenceWire, _ := json.Marshal(references)
+	identity := sha256.Sum256([]byte(eventID + "\n" + topic + "\n" + current.Revision + "\n" + string(wire) + "\n" + string(referenceWire)))
 	preview := hex.EncodeToString(identity[:])
 	var input struct {
 		Preview  string `json:"preview"`
@@ -102,18 +119,26 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 			respond(w, http.StatusBadRequest, map[string]string{"error": "请检查证据预览与核查问题，问题最多 400 字"})
 			return true
 		}
-		if (input.Preview != "" || input.Question != "") && input.Preview != preview {
+		if (enterpriseStore != nil || input.Preview != "" || input.Question != "") && input.Preview != preview {
 			respond(w, http.StatusConflict, map[string]string{"error": "证据或模型配置已更新，请刷新送审预览"})
 			return true
 		}
 	}
+	if r.Method == http.MethodPost && r.ContentLength == 0 && enterpriseStore != nil {
+		respond(w, http.StatusConflict, map[string]string{"error": "请先预览送审资料"})
+		return true
+	}
+	inputSize := len(wire)
+	if len(references) != 0 {
+		inputSize += len(referenceWire)
+	}
 	reply := map[string]any{"eventId": eventID, "assetId": packet.AssetID, "sources": packet.Sources,
-		"result": packet.Fallback, "inputBytes": len(wire), "maxInputBytes": ai.MaxReviewBytes, "dailyLimit": current.Settings.DailyLimit,
+		"result": packet.Fallback, "inputBytes": inputSize, "maxInputBytes": ai.MaxReviewBytes, "dailyLimit": current.Settings.DailyLimit,
 		"preview": preview, "endpointModel": current.Settings.Model, "sendSources": sourcePacket,
-		"canSendQuestion": enterpriseStatus != "question_disabled"}
-	reply["canRequest"] = current.Client != nil && len(sourcePacket) > 0 && len(wire) <= ai.MaxReviewBytes && (role == "admin" || role == "operator")
+		"canSendQuestion": enterpriseStatus != "question_disabled", "enterprise": enterpriseStore != nil, "runbooks": references}
+	reply["canRequest"] = current.Client != nil && len(sourcePacket) > 0 && inputSize <= ai.MaxReviewBytes && (role == "admin" || role == "operator")
 	switch {
-	case len(packet.Sources) == 0 || len(wire) > ai.MaxReviewBytes:
+	case len(packet.Sources) == 0 || inputSize > ai.MaxReviewBytes:
 		reply["status"] = "insufficient"
 	case modelStateErr != nil || current.Invalid:
 		reply["status"] = "model_unavailable"
@@ -121,7 +146,7 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 		reply["status"] = enterpriseStatus
 	case current.Client == nil:
 		reply["status"] = "no_model"
-	case r.Method == http.MethodGet && packet.Latest != nil:
+	case r.Method == http.MethodGet && packet.Latest != nil && (packet.Latest.Topic == topic || topic == "event" && packet.Latest.Topic == ""):
 		reply["status"] = "model_saved"
 		reply["result"] = packet.Latest
 	case r.Method == http.MethodGet:
@@ -135,7 +160,7 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 		}
 		var queueTokens int
 		if enterpriseStore != nil {
-			reserved := len(wire)*2 + len(question)*6 + 2048 + ai.MaxReviewOutputTokens
+			reserved := inputSize*2 + len(question)*6 + 2048 + ai.MaxReviewOutputTokens
 			queueID, status := enterAIEvidenceQueue(r.Context(), enterpriseStore, policyOrganization, policyRevision, policy, reserved)
 			if status != "" {
 				reply["status"] = status
@@ -161,10 +186,14 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 			return true
 		}
 		started := time.Now()
-		review, modelErr := current.Client.ReviewEvidence(r.Context(), sourcePacket, question)
+		modelTopic := ""
+		if enterpriseStore != nil {
+			modelTopic = topic
+		}
+		review, modelErr := current.Client.ReviewEvidenceTopic(r.Context(), sourcePacket, question, modelTopic, references)
 		queueTokens = review.Usage.TotalTokens
 		if modelErr != nil && queueTokens == 0 {
-			queueTokens = (len(wire)+len(question)+3)/4 + ai.MaxReviewOutputTokens
+			queueTokens = (inputSize+len(question)+3)/4 + ai.MaxReviewOutputTokens
 		}
 		reason := ""
 		var accepted *ai.EvidenceReview
@@ -178,7 +207,7 @@ func handleAIEvidenceReview(w http.ResponseWriter, r *http.Request, db HealthSto
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer cancel()
-		if err := store.CompleteAIEvidenceReview(ctx, eventID, invocation, reason, len(packet.Sources), len(wire)+len(question), accepted); err != nil {
+		if err := store.CompleteAIEvidenceReview(ctx, eventID, invocation, reason, len(packet.Sources), inputSize+len(question), accepted); err != nil {
 			respond(w, http.StatusServiceUnavailable, map[string]string{"error": "Evidence review audit unavailable"})
 			return true
 		}

@@ -201,6 +201,7 @@ function showSection(view, section, eventId, ruleCode) {
   if (view === 'settings' && section === 'access') void loadAccessDirectory();
   if (view === 'settings' && section === 'platform') void loadPlatformStatus();
   if (view === 'settings' && section === 'ai-model') void loadAIModelSettings();
+  if (view === 'settings' && section === 'ai-model') void loadAIEntitlement();
   if (view === 'settings' && section === 'entitlement') void loadEntitlement();
   if (view === 'settings' && section === 'organizations') void loadOrganizations();
   if (view === 'settings' && section === 'audit') renderOrganizationAudit();
@@ -349,6 +350,28 @@ $('ai-model-test').addEventListener('click', () => void updateAIModel('test'));
 $('ai-model-reset').addEventListener('click', () => void updateAIModel('reset'));
 $('ai-model-refresh').addEventListener('click', () => void loadAIModelSettings());
 
+const aiEntitlementForm = $('ai-entitlement-form');
+async function loadAIEntitlement(file) {
+  const status = $('ai-entitlement-status');
+  try {
+    const state = await api('/api/admin/ai-entitlement', file ? 'PUT' : 'GET', file);
+    const labels = {disabled:'企业 AI 未配置授权公钥', awaiting_license:'待导入授权', invalid:'授权验签失败',
+      active:'授权有效', expired:'授权已到期', pending:'授权尚未生效', clock_skew:'服务器时钟异常'};
+    status.textContent = [labels[state.status] || state.status, state.deploymentId,
+      state.license && '有效期至 ' + formatTime(state.license.expiresAt)].filter(Boolean).join(' · ');
+    aiEntitlementForm.hidden = !state.issuerFingerprint;
+    if (file) aiEntitlementForm.reset();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+aiEntitlementForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const file = aiEntitlementForm.elements.license.files[0];
+  if (file && file.size <= 16384) void loadAIEntitlement(file);
+  else $('ai-entitlement-status').textContent = '请选择不超过 16 KiB 的授权文件。';
+});
+
 const accessRoleLabels = { admin: '管理员', operator: '值班员', viewer: '只读查看', approver: '独立审批' };
 const workActionLabels = { collect_once: '只读采样', inspect_once: '运行巡检', verify_restore: '隔离恢复核验', analyze_relation: '单表 ANALYZE' };
 const workErrorLabels = { execution_timeout: '达到执行期限', restore_marker_mismatch: '恢复数据标记不匹配',
@@ -409,10 +432,112 @@ async function loadOrganizations(render = true) {
     const response = await api('/api/admin/organizations');
     if (workspaceData !== state) return;
     organizations = response.organizations || [];
-    if (render) target.replaceChildren(...organizations.map(item => cell('p', `${item.name} · ${item.id}`, 'evidence')));
+    if (render) target.replaceChildren(...organizations.map(renderOrganization));
   } catch (error) {
     if (render) target.replaceChildren(cell('p', error.message, 'warning'));
   }
+}
+
+function renderOrganization(item) {
+  const section = cell('details', '', 'settings-details');
+  const container = cell('div', '', 'list');
+  section.append(cell('summary', `${item.name} · ${item.id}`), container);
+  section.addEventListener('toggle', () => {
+    if (section.open && !container.hasChildNodes()) void loadOrganizationAI(item.id, container);
+  });
+  return section;
+}
+
+const enterpriseAITopics = [['event', '事件核查'], ['sql', 'SQL 性能'], ['ha', '主备分析'], ['recovery', '恢复验证']];
+async function loadOrganizationAI(id, container) {
+  const path = '/api/admin/ai-organizations/' + encodeURIComponent(id);
+  const status = cell('p', '正在读取企业 AI 策略', 'hint');
+  status.setAttribute('role', 'status');
+  container.replaceChildren(status);
+  try {
+    const current = await api(path);
+    const form = cell('form', '', 'response-form');
+    const fields = {};
+    const defaults = [
+      ['endpoint','接口地址','url',''], ['model','模型名称','text',''],
+      ['caRef','证书引用','text',''], ['keyRef','密钥引用','text',''], ['apiKey','API 密钥','password',''],
+      ['dailyLimit','每日请求上限','number',20], ['dailyTokens','每日 token 上限','number',50000],
+      ['reviewSeconds','推理超时（秒）','number',28], ['concurrency','并发审核数','number',1], ['queueSize','排队上限','number',5]
+    ];
+    for (const [key,label,type,fallback] of defaults) {
+      const field = Object.assign(document.createElement('input'), {type, value: current[key] || fallback});
+      if (type === 'number') { field.min = 1; field.required = true; }
+      if (type === 'password') field.autocomplete = 'new-password';
+      fields[key] = accessField(form,label,field);
+    }
+    for (const [key,label] of [
+      ['enabled','启用企业模型'], ['reviewSchema','要求结构化响应'], ['sendTimestamps','发送采样时间'],
+      ['sendMetrics','发送指标'], ['sendPlan','发送计划摘要'], ['sendQuestion','发送值班员问题'], ['sendRunbooks','发送审核过的手册摘录']
+    ]) fields[key] = accessField(form,label,Object.assign(document.createElement('input'), {type:'checkbox',checked: Boolean(current[key])}));
+    const save = cell('button','保存企业 AI 策略');
+    form.append(save);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const payload = Object.fromEntries(Object.entries(fields).map(([key,field]) =>
+        [key, field.type === 'checkbox' ? field.checked : field.type === 'number' ? field.valueAsNumber : field.value.trim()]));
+      payload.apiKey = fields.apiKey.value;
+      payload.revision = current.revision;
+      payload.keepKey = current.hasKey && !payload.apiKey && payload.endpoint === current.endpoint && !payload.keyRef;
+      save.disabled = true;
+      try {
+        await api(path,'PUT',payload);
+        await loadOrganizationAI(id,container);
+        container.querySelector('[role=status]').textContent = '企业 AI 策略已保存';
+      } catch (error) {
+        status.textContent = error.message;
+      } finally { save.disabled = false; }
+    });
+    const runbook = cell('details','','settings-details');
+    const editor = cell('div','','list');
+    runbook.append(cell('summary','AI 手册摘录'),editor);
+    runbook.addEventListener('toggle', () => {
+      if (runbook.open && !editor.hasChildNodes()) renderAIRunbook(path, editor);
+    });
+    const usage = cell('a','下载 AI 用量 CSV');
+    usage.href = '/api/admin/ai-usage?format=csv&organizationId=' + encodeURIComponent(id);
+    usage.download = 'dbsphere-ai-usage.csv';
+    status.textContent = current.invalid ? '配置的模型暂不可用' : current.enabled ? '组织模型已启用' : '组织模型未启用';
+    container.append(form, runbook, usage);
+  } catch (error) { status.textContent = error.message; }
+}
+
+function renderAIRunbook(path, container) {
+  const form = cell('form','','response-form');
+  const topic = document.createElement('select');
+  for (const [value,label] of enterpriseAITopics) topic.add(new Option(label,value));
+  accessField(form,'专题',topic);
+  const title = accessField(form,'标题',Object.assign(document.createElement('input'),{maxLength:100}));
+  const excerpt = accessField(form,'审核后的摘录',Object.assign(document.createElement('textarea'),{rows:4,maxLength:1600}));
+  const save = cell('button','保存手册摘录');
+  const status = cell('p','','hint');
+  status.setAttribute('role','status');
+  form.append(save,status);
+  container.append(form);
+  let revision = 0;
+  let sequence = 0;
+  const load = async (method = 'GET') => {
+    const request = ++sequence;
+    save.disabled = true;
+    try {
+      const item = await api(path + '/runbooks/' + topic.value,method,
+        method === 'PUT' ? {revision,title:title.value,excerpt:excerpt.value} : undefined);
+      if (request !== sequence) return;
+      revision = item.revision;
+      title.value = item.title;
+      excerpt.value = item.excerpt;
+      status.textContent = method === 'PUT' ? '摘录已保存' : '';
+    } catch (error) {
+      if (request === sequence) status.textContent = error.message;
+    } finally { if (request === sequence) save.disabled = false; }
+  };
+  topic.addEventListener('change',() => void load());
+  form.addEventListener('submit',event => {event.preventDefault(); void load('PUT');});
+  void load();
 }
 
 function renderOrganizationAudit() {
@@ -4554,13 +4679,22 @@ function evidenceReviewPanel(event, showSource) {
     policy_changed: '模型策略已更新 · 显示规则核查'
   };
   let loaded = false;
+  let topic = 'event';
   const load = async (input, message = '') => {
     loaded = true;
     try {
-      const review = await api(path, input ? 'POST' : 'GET', input);
+      const review = await api(path + '?topic=' + topic, input ? 'POST' : 'GET', input);
       output.replaceChildren(cell('p', message || status[review.status] || review.status, 'hint'),
         cell('small', '事件证据 ' + review.sources.length + ' 项 · ' + review.inputBytes + '/' + review.maxInputBytes +
           ' 字节 · 每日模型请求上限 ' + review.dailyLimit, 'hint'));
+      if (review.enterprise) {
+        const topics = document.createElement('select');
+        for (const [value,label] of enterpriseAITopics) topics.add(new Option(label,value,false,topic === value));
+        const label = cell('label', '审核专题 ');
+        label.append(topics);
+        topics.addEventListener('change', () => { topic = topics.value; void load(); });
+        output.append(label);
+      }
       const sources = new Map(review.sources.map(source => [source.id,source]));
       for (const claim of review.result.claims) {
         const row = cell('article', '', 'evidence');
@@ -4584,7 +4718,7 @@ function evidenceReviewPanel(event, showSource) {
       if (review.canRequest && review.status !== 'budget_exhausted') {
         const preview = cell('details', '', 'settings-details');
         preview.append(cell('summary', '预览送审证据 · ' + review.endpointModel),
-          cell('pre', JSON.stringify(review.sendSources || review.sources, null, 2), 'ai-evidence-preview'));
+          cell('pre', JSON.stringify({sources:review.sendSources || review.sources,runbooks:review.runbooks || []}, null, 2), 'ai-evidence-preview'));
         const form = cell('form', '', 'ai-evidence-request');
         const question = Object.assign(document.createElement('textarea'), {maxLength: 400, rows: 2,
           value: review.canSendQuestion === false ? '' : input?.question || ''});

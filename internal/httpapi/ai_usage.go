@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,8 @@ import (
 )
 
 const aiUsagePath = "/api/admin/ai-usage"
+
+var aiUsageOrganization = regexp.MustCompile("^" + accessUUID + "$")
 
 type aiUsageExportStore interface {
 	ExportAIUsage(context.Context) ([]storepkg.AIUsageRow, error)
@@ -36,14 +39,23 @@ func handleAIUsage(w http.ResponseWriter, r *http.Request, db HealthStore, role 
 		respond(w, http.StatusNotImplemented, map[string]string{"error": "AI 用量导出暂不可用"})
 		return true
 	}
-	usage, err := store.ExportAIUsage(r.Context())
+	ctx := r.Context()
+	if organization := r.URL.Query().Get("organizationId"); organization != "" {
+		scope := storepkg.OrganizationFromContext(ctx)
+		if !aiUsageOrganization.MatchString(organization) || scope != "" && scope != organization {
+			respond(w, http.StatusForbidden, map[string]string{"error": "组织范围不可用"})
+			return true
+		}
+		ctx = storepkg.WithOrganization(ctx, organization)
+	}
+	usage, err := store.ExportAIUsage(ctx)
 	if err != nil {
 		respond(w, http.StatusServiceUnavailable, map[string]string{"error": "AI 用量导出暂不可用"})
 		return true
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("format") != "csv" {
-		respond(w, http.StatusOK, map[string]any{"rows": usage, "count": len(usage), "scope": storepkg.OrganizationFromContext(r.Context())})
+		respond(w, http.StatusOK, map[string]any{"rows": usage, "count": len(usage), "scope": storepkg.OrganizationFromContext(ctx)})
 		return true
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")

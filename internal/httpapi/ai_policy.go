@@ -11,7 +11,7 @@ import (
 	storepkg "github.com/cuipengdba/dbsphere/internal/store"
 )
 
-var aiPolicyPath = regexp.MustCompile("^/api/admin/ai-organizations/(" + accessUUID + ")$")
+var aiPolicyPath = regexp.MustCompile("^/api/admin/ai-organizations/(" + accessUUID + ")(?:/runbooks/(event|sql|ha|recovery))?$")
 
 func enterAIEvidenceQueue(ctx context.Context, pg *storepkg.Postgres, org, revision string, policy ai.OrganizationPolicy, reservation int) (string, string) {
 	waitCtx, cancel := context.WithTimeout(ctx, 13*time.Second)
@@ -74,6 +74,10 @@ func handleAIOrganizationPolicy(w http.ResponseWriter, r *http.Request, db Healt
 		respond(w, http.StatusServiceUnavailable, map[string]string{"error": "企业 AI 策略暂不可用"})
 		return true
 	}
+	if match[2] != "" {
+		handleAIRunbook(w, r, store, organization, match[2])
+		return true
+	}
 	raw, err := store.AIOrganizationPolicy(r.Context(), organization)
 	if errors.Is(err, storepkg.ErrAccessMissing) {
 		respond(w, http.StatusNotFound, map[string]string{"error": "组织不存在"})
@@ -132,4 +136,39 @@ func handleAIOrganizationPolicy(w http.ResponseWriter, r *http.Request, db Healt
 		respond(w, http.StatusMethodNotAllowed, map[string]string{"error": "请求方法不可用"})
 	}
 	return true
+}
+
+func handleAIRunbook(w http.ResponseWriter, r *http.Request, pg *storepkg.Postgres, organization, topic string) {
+	w.Header().Set("Cache-Control", "no-store")
+	switch r.Method {
+	case http.MethodGet:
+	case http.MethodPut:
+		var item ai.RunbookReference
+		if readJSONLimit(w, r, &item, 8192) != nil {
+			respond(w, http.StatusBadRequest, map[string]string{"error": "手册摘录格式无效"})
+			return
+		}
+		saved, err := pg.SaveAIRunbook(r.Context(), organization, topic, item)
+		switch {
+		case errors.Is(err, storepkg.ErrAccessInput):
+			respond(w, http.StatusBadRequest, map[string]string{"error": "请核对手册标题、摘录和版本"})
+			return
+		case err != nil:
+			respond(w, http.StatusServiceUnavailable, map[string]string{"error": "手册暂不可写入"})
+			return
+		case !saved:
+			respond(w, http.StatusConflict, map[string]string{"error": "手册已更新，请刷新"})
+			return
+		}
+	default:
+		w.Header().Set("Allow", "GET, PUT")
+		respond(w, http.StatusMethodNotAllowed, map[string]string{"error": "请求方法不可用"})
+		return
+	}
+	item, err := pg.AIRunbook(r.Context(), organization, topic)
+	if err != nil {
+		respond(w, http.StatusServiceUnavailable, map[string]string{"error": "手册暂不可读取"})
+		return
+	}
+	respond(w, http.StatusOK, item)
 }

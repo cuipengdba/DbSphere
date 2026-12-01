@@ -218,6 +218,16 @@ func (s *Postgres) reserveAIInvocation(ctx context.Context, eventID, model strin
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,1742028))", organization); err != nil {
 		return "", err
 	}
+	if purpose != "evidence_review" {
+		var configured bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ai_organization_policies
+			WHERE organization_id=$1)`, organization).Scan(&configured); err != nil {
+			return "", err
+		}
+		if configured {
+			return "", ErrAIEventNotEligible
+		}
+	}
 	if actor == "auto" {
 		var eligible bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM events e WHERE e.id=$1
@@ -298,6 +308,7 @@ func (s *Postgres) AutoAIEventIDs(ctx context.Context, limit int) ([]string, err
 	rows, err := s.pool.Query(ctx, `SELECT e.id::text FROM events e JOIN assets target ON target.id=e.asset_id
 		WHERE e.status='open' AND e.started_at>=now()-interval '24 hours'
 		AND ($2='' OR target.organization_id::text=$2)
+		AND NOT EXISTS(SELECT 1 FROM ai_organization_policies p WHERE p.organization_id=target.organization_id)
 		AND EXISTS(SELECT 1 FROM evidence f WHERE f.event_id=e.id AND f.kind='alert_firing'
 			AND f.payload_json->>'severity'='critical')
 		AND NOT EXISTS(SELECT 1 FROM evidence a WHERE a.event_id=e.id AND a.kind='ai_invocation'

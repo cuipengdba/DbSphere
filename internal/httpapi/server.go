@@ -1158,6 +1158,25 @@ func New(store HealthStore, auth ...AuthConfig) http.Handler {
 				questionMode = match != nil
 			}
 			if match != nil {
+				if pg, ok := store.(*storepkg.Postgres); ok {
+					organization, err := pg.EventOrganization(r.Context(), match[1])
+					if errors.Is(err, storepkg.ErrEventNotFound) {
+						respond(w, http.StatusNotFound, map[string]string{"error": "Event not found"})
+						return
+					}
+					if err == nil {
+						var policy string
+						policy, err = pg.AIOrganizationPolicy(r.Context(), organization)
+						if err == nil && policy != "" {
+							respond(w, http.StatusConflict, map[string]string{"error": "此组织的模型分析请从事件证据助手提交"})
+							return
+						}
+					}
+					if err != nil {
+						respond(w, http.StatusServiceUnavailable, map[string]string{"error": "Model policy unavailable"})
+						return
+					}
+				}
 				current, err := credentials.eventAI(r.Context(), store, match[1])
 				if err != nil || current.Client == nil {
 					respond(w, http.StatusNotImplemented, map[string]string{"error": "AI model is not configured"})
