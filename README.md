@@ -4,16 +4,74 @@
 
 [![当前正式版 v4.20.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
 
-DbSphere 是面向数据库、缓存和 Kubernetes 控制面的开源运维工作台。在浏览器中查看各引擎和 Linux 指标，从异常图表进入问题事件，沿同一个事件 ID 查到根因候选、原始证据和恢复记录。
+DbSphere 面向同时管理多种数据库的 DBA、SRE 和平台运维团队，提供可在客户环境内自托管的资产管理、监控告警和故障调查工作台。数据库、缓存、Linux 主机与 Kubernetes 的观测数据可以在同一事件中核对。从监控曲线进入告警事件，沿同一个事件 ID 查看根因候选、原始采样或日志、处置记录及恢复证据。
 
-**[快速开始](docs/QUICK_START.md)** · [下载 v4.20.0 一键离线包](https://github.com/cuipengdba/DbSphere/releases/tag/v4.20.0) · [部署手册](docs/OFFLINE_DEPLOYMENT.md) · [支持矩阵](#支持矩阵) · [企业 AI](docs/AI_ENTERPRISE.md) · [试点验收](docs/PILOT_ACCEPTANCE.md) · [企业自托管](docs/ENTERPRISE_SUBSCRIPTION.md) · [版本说明](docs/RELEASE_NOTES_V4.20.0.md) · [4.x 路线图](docs/ROADMAP_V4.0_V4.20.md)
+**[下载正式版](https://github.com/cuipengdba/DbSphere/releases/latest)** · **[快速开始](docs/QUICK_START.md)** · [支持矩阵](#支持矩阵) · [界面预览](#界面预览) · [企业自托管](#企业自托管与-ai) · [v4.20.0 版本说明](docs/RELEASE_NOTES_V4.20.0.md)
+
+[![DbSphere 资产监控大屏，可按引擎与实例查看采集覆盖和指标趋势](docs/images/wallboard.png)](docs/images/wallboard.png)
+
+## 用 DbSphere 处理什么问题
+
+| 运维场景 | 工作台中的操作 |
+| --- | --- |
+| 批量接入新实例 | 保存首采结果和权限缺口。补齐网络、TLS 或采集权限后，使用原资产 ID 复检并核对新旧采样。 [资产接入](docs/ASSET_READINESS.md) |
+| 定位慢 SQL 和阻塞 | 按指纹对比等长窗口的调用量、延迟和执行计划，查看锁等待和慢日志原文，调优后在原事件复测。 [SQL 性能对比](docs/SQL_PERFORMANCE_COMPARISON.md) |
+| 核对主备切换和入口误路由 | 同窗查看写入口实际落点、直连实例角色、复制进度和恢复采样。各引擎的入口探测范围见支持矩阵。 [主备与服务入口](docs/HA_ENTRY.md) |
+| 调查应用、数据库和基础设施异常 | 按已接入的 Trace、数据库等待、Linux 指标和 Kubernetes 事件核对故障时序。界面分别标记已核对的调用关系、同期指标和缺采。 [事件调查](docs/INCIDENT_INVESTIGATION.md) |
+| 演练备份恢复和交接值班 | 用 pgBackRest 核对备份、WAL 缺口和隔离时间点恢复，记录 RPO、RTO 与签收人。按服务汇总可用性、事件和复盘结论。 [恢复演练](docs/RESTORE_DRILLS.md) · [服务运营](docs/SERVICE_OPERATIONS.md) |
+
+一次常见的排查是从大屏发现实例失联，进入事件查看首次失败的原始采样。服务恢复后，从同一事件打开恢复采样，核对恢复时间并记录交接结论。规则诊断、采集、监控、告警和巡检可在未配置 AI 模型时独立运行。
+
+## 部署方式
+
+DbSphere 使用 Go 后端与内嵌静态前端，部署端无需 Node.js。长期指标、事件证据与采集队列写入专用 PostgreSQL 18 监控库。业务库通过对应引擎的只读账号或观测接口接入。跨网段可在业务侧运行站点采集器，经双向 TLS 向中心汇报，断连时在本地磁盘缓冲。 [监控库与留存](docs/HISTORY_STORAGE.md) · [站点采集](docs/SITE_COLLECTION.md)
+
+| 离线安装包 | 适用环境 | 运行条件 |
+| --- | --- | --- |
+| 标准容器包 | 快速部署监控和事件工作台 | Docker Engine、Compose v2，内置 PostgreSQL 18 |
+| Grafana 增强包 | 需要 Prometheus 指标和 Grafana 专题面板 | Docker Engine、Compose v2，内置 PostgreSQL 18、Prometheus 和 Grafana OSS |
+| 原生 systemd 包 | 使用系统服务管理与独立监控库 | Linux systemd、独立可写 PostgreSQL 18 |
+
+正式版提供 Linux amd64 和 arm64 安装包、静态 pgBackRest、SHA-256 清单和 Ed25519 签名。将介质复制到目标机后，核对可信发布公钥与安装包摘要，运行对应架构的安装器，再通过 `/readyz` 确认监控库就绪。 [下载 v4.20.0](https://github.com/cuipengdba/DbSphere/releases/tag/v4.20.0) · [部署与验签](docs/OFFLINE_DEPLOYMENT.md#执行前核对发布签名)
+
+## 企业自托管与 AI
+
+- **多站点和访问控制**。按组织、团队和资产授权，支持 OIDC 单点登录、签名审计和凭据轮换。中心查看各站点的采集覆盖和事件状态，可按引擎及站点设置采集预算。 [企业身份](docs/ENTERPRISE_IDENTITY.md) · [多站点管理](docs/MANAGED_SITES.md)
+- **离线订阅**。部署授权绑定部署编号，支持资产与站点容量、续期、扩容和用量导出。试点可按首采、故障恢复、升级回滚和签收记录验收。支持范围按实际合同和环境确认。 [企业自托管交付](docs/ENTERPRISE_SUBSCRIPTION.md) · [客户试点与签收](docs/PILOT_ACCEPTANCE.md)
+- **v4.20.0 企业 AI**。可独立授权，支持本地推理或获授权的 HTTPS 网关。组织可指定模型、允许送审的字段、并发队列和用量预算。值班员可预览证据、追问事件、核对引用，并修订或签收复盘。模型不可用、输出无效、授权到期或额度耗尽时回退到规则核查。 [企业 AI 手册](docs/AI_ENTERPRISE.md)
+
+v4.20.0 在真实 PostgreSQL 18.7 故障中验证了本地 Qwen2.5-1.5B-Instruct 的事件审核和证据回链。HTTPS 网关和 SQL、主备、恢复专题使用测试夹具验收。双架构断网安装中，amd64 使用 x86_64 KVM 来宾，arm64 使用 QEMU 用户态模拟。 [正式版验收范围](https://github.com/cuipengdba/DbSphere/releases/tag/v4.20.0)
+
+## 界面预览
+
+以下为隔离验收环境中的实际界面，使用演示数据。
+
+### 指标趋势与日志
+
+从页首大屏按组织、环境或集群筛选资产。进入实例后可放大趋势，或在关联事件中查看同一时段的日志。
+
+| 放大趋势 | 同一事件查看日志 |
+| --- | --- |
+| 放大后保留当前实例、时间窗和同步游标。 | 已采纳的慢 SQL 与原始记录保留在当前事件中。 |
+| [![CPU 与内存趋势放大窗口](docs/images/chart-zoom.png)](docs/images/chart-zoom.png) | [![事件内的同窗日志与原文入口](docs/images/incident-evidence.png)](docs/images/incident-evidence.png) |
+
+### 同一事件的根因与证据
+
+按故障阶段核对数据库、应用和基础设施信号。可从证据时间线打开原始采样或日志，再回到同一个事件记录处置结果。
+
+[![问题事件的全链路证据图](docs/images/evidence-graph.png)](docs/images/evidence-graph.png)
+
+| 事件证据回放 | 容器文件缓存对照 |
+| --- | --- |
+| 拖动游标核对阶段证据、根因关联和恢复记录。 | 不同容器使用相同刻度和游标，可打开对应时间桶的原始采样。 |
+| [![同一事件的回放控制和分层时间轨](docs/images/incident-playback.png)](docs/images/incident-playback.png) | [![文件缓存同尺度并排分析](docs/images/shared-cache-scale.png)](docs/images/shared-cache-scale.png) |
 
 ## 支持矩阵
 
 | 纳管数据源 | 兼容版本或模式 | 主要采集与诊断能力 |
 | --- | --- | --- |
 | PostgreSQL | 14–19 | 连接、事务、锁与等待、WAL、复制、容量及 SQL 统计。 |
-| [Amazon RDS for PostgreSQL](docs/MANAGED_POSTGRESQL.md#amazon-rds-与-cloudwatch) | PostgreSQL 18 · v4.17.0 新增 | 只读 TLS、RDS 实例核对、CloudWatch 采样与恢复。验收范围见支持矩阵。 |
+| [Amazon RDS for PostgreSQL](docs/MANAGED_POSTGRESQL.md#amazon-rds-与-cloudwatch) | PostgreSQL 18 · v4.17.0 新增 | 只读 TLS、RDS 实例核对、CloudWatch 采样与恢复。真实 PG18 与 AWS API 夹具已验收，云实例待验收。 |
 | PostgreSQL 日志持续接入 | v3.15.0 新增 | 按文件代次和确认偏移接收日志。PG18.7 实测 JSON Lines 增量接入、续传和事件内 SQL 复测。 |
 | MySQL | 8.4 LTS | InnoDB 缓冲池、事务等待、SQL 指纹及复制通道。 |
 | MariaDB | 11.4 LTS · v4.10.0 新增 | 连接、InnoDB、SQL 指纹及两节点异步复制。实测 11.4.14。 |
@@ -49,62 +107,11 @@ DbSphere 是面向数据库、缓存和 Kubernetes 控制面的开源运维工�
 
 各项能力取决于数据源版本、部署拓扑和采集权限。长期监控数据保存在独立 PostgreSQL 18。新增数据源、兼容版本或接入模式随正式版单独列项，记录首次支持版本和实测范围。权限要求和接入方式见[详细支持与验收矩阵](docs/SUPPORT_MATRIX.md)。
 
-v4.9.0 提供企业自托管的离线授权、续期和容量核对，以及三类离线应用包的发布签名。 [v4.9.0 版本说明](docs/RELEASE_NOTES_V4.9.0.md)
+## 文档与反馈
 
-## 界面预览
+- **首次使用**　[快速开始](docs/QUICK_START.md) · [离线部署与升级](docs/OFFLINE_DEPLOYMENT.md) · [详细支持与验收矩阵](docs/SUPPORT_MATRIX.md)
+- **运行与排查**　[监控工作台](docs/MONITORING_WORKSPACE.md) · [事件调查](docs/INCIDENT_INVESTIGATION.md) · [日志分析](docs/LOG_ANALYSIS.md) · [容器存储](docs/CONTAINER_STORAGE.md) · [风险基线](docs/RISK_FORECAST.md)
+- **集成与运营**　[采集调度](docs/COLLECTOR_RUNTIME.md) · [变更治理](docs/CHANGE_GOVERNANCE.md) · [运维系统集成](docs/OPERATIONS_INTEGRATION.md) · [模型接入](docs/AI_INTEGRATION.md)
+- **版本与计划**　[GitHub Releases](https://github.com/cuipengdba/DbSphere/releases) · [4.x 路线图](docs/ROADMAP_V4.0_V4.20.md)
 
-以下为隔离验收环境中的实际界面，使用演示数据。
-
-### 资产监控大屏
-
-按组织、环境或集群查看各引擎的采集覆盖、实例健康和优先事件。切换资产后可放大对应引擎的趋势图。点击图片可看原尺寸。
-
-[![资产监控大屏和多指标趋势](docs/images/wallboard.png)](docs/images/wallboard.png)
-
-| 放大趋势 | 同一事件查看日志 |
-| --- | --- |
-| 放大后保留当前实例、时间窗和同步游标。 | 已采纳的慢 SQL 与原始记录保留在当前事件中。 |
-| [![CPU 与内存趋势放大窗口](docs/images/chart-zoom.png)](docs/images/chart-zoom.png) | [![事件内的同窗日志与原文入口](docs/images/incident-evidence.png)](docs/images/incident-evidence.png) |
-
-### 同一事件的根因与证据
-
-按故障阶段核对数据库、应用和基础设施信号。可从证据时间线打开原始采样或日志，再回到同一个事件记录处置结果。
-
-[![问题事件的全链路证据图](docs/images/evidence-graph.png)](docs/images/evidence-graph.png)
-
-| 事件证据回放 | 容器文件缓存对照 |
-| --- | --- |
-| 拖动游标核对阶段证据、根因关联和恢复记录。 | 不同容器使用相同刻度和游标，可打开对应时间桶的原始采样。 |
-| [![同一事件的回放控制和分层时间轨](docs/images/incident-playback.png)](docs/images/incident-playback.png) | [![文件缓存同尺度并排分析](docs/images/shared-cache-scale.png)](docs/images/shared-cache-scale.png) |
-
-## 功能说明
-
-| 领域 | 功能 |
-| --- | --- |
-| 资产纳管 | 按支持矩阵接入数据源。批量接入后可以保存首采结果、查看原始证据并复检原资产。 |
-| 监控工作台 | 从集群下钻到实例、数据库和 SQL。对照连接、事务、等待、锁、WAL、复制、检查点和容量，支持同窗多实例对比、短时等待采样、历史阻塞树回放和原始样本。 |
-| 引擎专项诊断 | 在 MySQL、Redis 和 etcd 的时间窗中选择采样，对照引擎指标、权限缺口、原事件及恢复证据。 |
-| 监控大屏 | 按引擎查看资产数、影响范围、近期采样、缺采、失败和端点失联。趋势图随资产引擎切换，支持放大、同步游标、固定时段、历史基线和原始采样。个人和团队值班视图可跨浏览器恢复。 |
-| 基础设施 | 监控 Linux 主机、Docker 容器和 Kubernetes Pod、Node、PVC 与事件。可从事件核对同窗身份、设备映射、采集覆盖和重启记录，并排比较容器 I/O 与 `active_file`、`inactive_file`。 |
-| SQL 与对象 | 分析 Top SQL 指纹、锁链、慢日志和执行计划，核对对象大小、死元组、冻结、Vacuum、Analyze、分区与索引状态。 |
-| 主备与服务入口 | 按时间对照数据库直连角色、入口实际落点、控制面状态与复制进度。查看 PostgreSQL、MySQL、达梦 Data Watch 和金仓流复制的采样与同一事件证据。 |
-| 事件与根因 | 以同一个事件 ID 查看应用对 Redis 和数据库的调用、PG 等待会话、Kubernetes API Server 与 etcd 同窗指标，以及 Linux、容器、PVC 和原始日志证据。按服务、引擎与实例筛选，可分派、确认接班、验证恢复并导出复盘。 |
-| 日志分析 | 导入 PostgreSQL、瀚高、金仓 V9、达梦 DM8 和 MySQL 慢日志。支持项目和批次、断点续传、应用负载矩阵、延迟分布、原文回链、跨批次对比、调优复测、Zstd 归档及保留策略。 |
-| 告警、巡检与变更 | 提供规则阈值、维护静默、Webhook 和邮件投递。支持 PostgreSQL、达梦、金仓、Redis 和 etcd 的业务时段风险基线、影子预警和历史回测，以及巡检、变更时间线和 Markdown／HTML 报告。 |
-| 权限与作业 | 按组织、项目团队和资产划分访问权限，支持本地账号、OIDC、凭据轮换和签名审计。受控采样、巡检或已配置作业支持预演、独立审批和结果回写。 |
-| 增强可观测性 | 增强包内置 Prometheus 与 Grafana OSS，提供环境、PostgreSQL 集群、等待、SQL、复制、Linux、Kubernetes 及各引擎专题。平台管理员在 DbSphere 内打开面板，沿用当前资产和时段。 |
-| 采集健康 | 按引擎查看覆盖、权限缺口、退避、隔离、排队时延、目标查询与 PG18 写入耗时。两个或更多采集副本可通过 PostgreSQL 18 共用调度与租约。 |
-| 可选 AI | 在系统状态中配置和测试模型、设置预算及超时。提交前可预览同事件证据和填写追问。模型停用时仍可使用采集、告警、巡检和规则根因分析。 |
-| 存储与交付 | Go 后端内嵌静态前端，独立 PostgreSQL 18 保存长期指标、证据和采集队列。支持指标分层留存、监控库备份、平台副本及共享采集租约。提供 Linux amd64／arm64 标准和增强一键离线包、静态程序和 systemd 安装包。 |
-
-有数据源和权限时才显示对应信号。缺采和证据不足会显示在页面中，便于继续核对。[查看数据库与部署支持范围](docs/SUPPORT_MATRIX.md)
-
-## 使用手册
-
-- [从安装到首次采集](docs/QUICK_START.md) · [离线部署与升级](docs/OFFLINE_DEPLOYMENT.md)
-- [监控工作台](docs/MONITORING_WORKSPACE.md) · [事件调查](docs/INCIDENT_INVESTIGATION.md) · [日志分析](docs/LOG_ANALYSIS.md)
-- [SQL 性能对比与复测](docs/SQL_PERFORMANCE_COMPARISON.md) · [SQL 性能诊断报告模板](docs/SQL_PERFORMANCE_REPORT_TEMPLATE.md)
-- [Linux 与容器存储](docs/CONTAINER_STORAGE.md) · [Kubernetes 接入](docs/OFFLINE_DEPLOYMENT.md#kubernetes-接入) · [托管 PostgreSQL](docs/MANAGED_POSTGRESQL.md) · [达梦 DM8](docs/DM8.md) · [金仓 V9](docs/KINGBASE.md) · [Redis](docs/REDIS.md) · [etcd 控制面](docs/ETCD.md)
-- [长期指标留存](docs/HISTORY_STORAGE.md) · [运维系统接口](docs/OPERATIONS_INTEGRATION.md) · [事件证据助手](docs/AI_EVIDENCE_REVIEW.md)
-
-DbSphere 是独立开发的开源项目，采用 [Apache License 2.0](LICENSE)。欢迎提交 [问题反馈](https://github.com/cuipengdba/DbSphere/issues)。
+DbSphere 采用 Apache License 2.0。反馈故障时可附平台版本、目标引擎版本、部署拓扑与脱敏后的采集或事件信息。 [许可证](LICENSE) · [问题反馈](https://github.com/cuipengdba/DbSphere/issues)
