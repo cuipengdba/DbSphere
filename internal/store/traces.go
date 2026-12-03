@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -100,17 +101,26 @@ func insertTraceSpan(ctx context.Context, tx pgx.Tx, span trace.Span) (int, erro
 		return 0, err
 	}
 	result, err := tx.Exec(ctx, `INSERT INTO trace_spans
-		(asset_id,trace_id,span_id,parent_span_id,service,kind,started_at,ended_at,status,backend_pid,query_id,route,app_pod_reported,
-		 received_at,sampling_probability,endpoint_name)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16,''))
+	(asset_id,trace_id,span_id,parent_span_id,service,service_version,transport,message_system,sampling_source,clock_skew_ms,
+		 kind,started_at,ended_at,status,backend_pid,query_id,route,app_pod_reported,received_at,sampling_probability,endpoint_name)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,nullif($21,''))
 		ON CONFLICT(asset_id,trace_id,span_id) DO NOTHING`, span.AssetID,
-		span.TraceID, span.SpanID, parent, span.Service, span.Kind,
-		span.Start, span.End, span.Status, optionalBackendPID(span.BackendPID), queryID, route, appPod,
+		span.TraceID, span.SpanID, parent, span.Service, nullableTraceText(span.ServiceVersion),
+		nullableTraceText(strings.ToLower(strings.TrimSpace(span.Transport))), nullableTraceText(span.MessageSystem),
+		nullableTraceText(span.SamplingSource), span.ClockSkewMs, span.Kind, span.Start, span.End,
+		span.Status, optionalBackendPID(span.BackendPID), queryID, route, appPod,
 		traceReceivedAt(span), probability, span.Endpoint)
 	if err != nil {
 		return 0, fmt.Errorf("save OTLP span: %w", err)
 	}
 	return int(result.RowsAffected()), nil
+}
+
+func nullableTraceText(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 func traceReceivedAt(span trace.Span) time.Time {

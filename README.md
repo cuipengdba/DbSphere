@@ -2,11 +2,13 @@
 
 **全域数据库智能运维管理平台**
 
-[![当前正式版 v5.0.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
+[![当前正式版 v5.1.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
 
 DbSphere 面向同时管理多种数据库的 DBA、SRE 和平台运维团队，提供可在客户环境内自托管的资产管理、监控告警和故障调查工作台。数据库、缓存、Linux 主机与 Kubernetes 的观测数据可以在同一事件中核对。从监控曲线进入告警事件，沿同一个事件 ID 查看根因候选、原始采样或日志、处置记录及恢复证据。
 
-**[下载正式版](https://github.com/cuipengdba/DbSphere/releases/latest)** · **[Gitee 镜像与发行版](https://gitee.com/dbaer/dbsphere/releases)** · **[快速开始](docs/QUICK_START.md)** · [支持矩阵](#支持矩阵) · [界面预览](#界面预览) · [企业自托管](#企业自托管与-ai) · [v5.0.0 版本说明](docs/RELEASE_NOTES_V5.0.0.md)
+**[下载正式版](https://github.com/cuipengdba/DbSphere/releases/latest)** · **[Gitee 镜像与发行版](https://gitee.com/dbaer/dbsphere/releases)** · **[快速开始](docs/QUICK_START.md)** · [支持矩阵](#支持矩阵) · [界面预览](#界面预览) · [企业自托管](#企业自托管与-ai) · [v5.1.0 版本说明](docs/RELEASE_NOTES_V5.1.0.md)
+
+v5.1.0 增强 OpenTelemetry 链路质量。事件中可以核对应用版本、传输和消息依赖、声明采样率、时间可信度及链路断点。 [OpenTelemetry 手册](docs/OPENTELEMETRY.md)
 
 v5.0.0 增加组织级服务目录。可将数据库、缓存与 Kubernetes 资产关联到应用服务和负责人，按月核对可用性、采样覆盖、确认与恢复时限、维护窗口和错误预算。已保存的报告保留当时的服务定义，并可从原始采样返回同一事件。 [服务报告手册](docs/SERVICE_OPERATIONS.md) · [v5 路线图](docs/ROADMAP_V5.0_V5.10.md)
 
