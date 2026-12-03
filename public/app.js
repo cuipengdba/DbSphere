@@ -867,7 +867,7 @@ async function showHAHistory(params) {
       api(`/api/assets/${asset}/ha-history?${query}`, 'GET', undefined, request.signal)
     ]);
     if (request.signal.aborted) return;
-    const roles = {primary: '主库', standby: '备库', writable: '可写角色', read_only: '只读角色'};
+    const roles = routingRoles;
     const replay = {caught_up: '已追平观测位点', lagging: '有待回放数据', paused: '回放暂停', stopped: '复制线程停止'};
     const scope = {local_wal: '本机已接收 WAL', sender_wal: '发送端可见链路', received_gtid: '通道已接收 GTID',
       local_native: '本机回放位点', mariadb_replication: 'MariaDB 通道超出配置延迟的时间', sqlserver_redo: '本机重做队列'};
@@ -2207,6 +2207,7 @@ function appendSiteCollection(detail, asset) {
 const nativeEntryKinds = {mysql: 'mysql_entry', mariadb: 'mariadb_entry', sqlserver: 'sqlserver_listener'};
 const routingKinds = {pgbouncer: 'PgBouncer', haproxy: 'HAProxy', k8s_service: 'Kubernetes Service',
   mysql_entry: 'MySQL 写入口', mariadb_entry: 'MariaDB 写入口', sqlserver_listener: 'SQL Server 可用性组监听器'};
+const routingRoles = {primary: '主库', standby: '备库', writable: '可写角色', read_only: '只读角色'};
 const routingStatus = {
   ok: '入口可用', misrouted: '入口转发错位', pool_exhausted: '连接池占满，客户端排队',
   ready_pod_entry_unreachable: 'Pod 已就绪，Service 入口不可达', unreachable: '入口不可达',
@@ -2221,8 +2222,7 @@ function routingOverview(assetId, route, sampleId) {
   const body = cell('div', '', 'routing-overview');
   body.append(cell('p', `${routingKinds[route.kind]} · ${route.entry} · ${routingStatus[route.status] ?? route.status}`,
     route.status === 'ok' ? 'evidence' : 'warning'));
-  const roles = {primary: '主库', standby: '备库', writable: '可写角色', read_only: '只读角色'};
-  const renderedRole = role => roles[role] ?? '未知';
+  const renderedRole = role => routingRoles[role] ?? '未知';
   const probe = route.probe ?? {};
   body.append(cell('p', [`入口后端 ${probe.backend || '未识别'}`, renderedRole(probe.role), probe.serverUuid, probe.serverId && `server_id ${probe.serverId}`,
     probe.database && `库 ${probe.database}`, probe.durationMs != null && `${probe.durationMs} ms`].filter(Boolean).join(' · ')));
@@ -6741,7 +6741,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
     if (evidence.kind === 'routing_observed') text = `${routingStatus[evidence.payload.detail?.status] || '入口状态更新'} · ${evidence.payload.sampleId}`;
     if (evidence.kind === 'postgres_ha_read_entry') {
       const route = evidence.payload.route;
-      text = [route?.entry, routingStatus[route?.status], route?.probe?.backend, renderedRole(route?.probe?.role)].filter(Boolean).join(' · ');
+      text = [route?.entry, routingStatus[route?.status], route?.probe?.backend, routingRoles[route?.probe?.role] || '角色缺采'].filter(Boolean).join(' · ');
     }
     if (evidence.kind.startsWith('alert_')) {
       const alert = evidence.payload;
