@@ -588,6 +588,7 @@ func New(store HealthStore, auth ...AuthConfig) http.Handler {
 		changeGovernance := changeGovernancePath.FindStringSubmatch(r.URL.Path)
 		restoreDrill := restoreDrillPath.FindStringSubmatch(r.URL.Path)
 		serviceReport := serviceReportPath.FindStringSubmatch(r.URL.Path)
+		serviceCatalog := serviceCatalogPath.FindStringSubmatch(r.URL.Path)
 		postmortem := postmortemPath.FindStringSubmatch(r.URL.Path)
 		managedSite := managedSitesPath.FindStringSubmatch(r.URL.Path)
 		if role == "viewer" && r.Method != http.MethodGet && dutyView == nil {
@@ -628,7 +629,7 @@ func New(store HealthStore, auth ...AuthConfig) http.Handler {
 			for _, id := range scopeIDs {
 				viewerScope[id] = true
 			}
-			if serviceReport != nil || postmortem != nil || managedSite != nil || r.URL.Path == notificationRoutesPath {
+			if serviceReport != nil || serviceCatalog != nil || postmortem != nil || managedSite != nil || r.URL.Path == notificationRoutesPath {
 				// These handlers enforce their organization, asset, and role constraints.
 			} else if changeGovernance != nil {
 				if !viewerScope[changeGovernance[1]] {
@@ -869,6 +870,10 @@ func New(store HealthStore, auth ...AuthConfig) http.Handler {
 				interval = 60
 			}
 			handleServiceReports(w, r.WithContext(storepkg.WithAccessActor(r.Context(), actor)), store, serviceReport, role, scopeIDs, interval)
+			return
+		}
+		if serviceCatalog != nil {
+			handleServiceCatalog(w, r, store, serviceCatalog[1], role, scopeIDs)
 			return
 		}
 		if postmortem != nil {

@@ -59,6 +59,20 @@ const serviceReportSQL = `WITH targets AS MATERIALIZED (
 		greatest(e.started_at,$2::timestamptz) AS clipped_start,least(coalesce(e.ended_at,$3),$3) AS clipped_end
 	FROM events e JOIN targets t ON t.id=e.asset_id WHERE e.started_at<$3::timestamptz
 	AND (e.ended_at IS NULL OR e.ended_at>$2::timestamptz)
+), deadline_events AS (
+	SELECT i.started_at, i.acknowledged_at, i.ended_at,
+		i.started_at+make_interval(secs=>$5::int) AS response_by,
+		i.started_at+make_interval(secs=>$6::int) AS recovery_by
+	FROM incidents i JOIN classified c ON c.id=i.asset_id
+	WHERE $5::int IS NOT NULL AND i.event_group='availability' AND i.started_at >= $2::timestamptz
+		AND NOT (c.maintenance @> i.started_at)
+), deadline_totals AS (
+	SELECT count(*) AS total,
+		count(*) FILTER (WHERE acknowledged_at >= started_at AND acknowledged_at <= response_by AND acknowledged_at < $3) AS response_met,
+		count(*) FILTER (WHERE response_by >= $3 AND (acknowledged_at IS NULL OR acknowledged_at < started_at OR acknowledged_at >= $3)) AS response_pending,
+		count(*) FILTER (WHERE ended_at >= started_at AND ended_at <= recovery_by AND ended_at < $3) AS recovery_met,
+		count(*) FILTER (WHERE recovery_by >= $3 AND (ended_at IS NULL OR ended_at < started_at OR ended_at >= $3)) AS recovery_pending
+	FROM deadline_events
 ), sample_refs AS (
 	SELECT i.*,start_ref.id AS trigger_sample,end_ref.id AS recovery_sample,
 		previous_ok.id AS last_good_sample,
@@ -99,4 +113,9 @@ SELECT jsonb_build_object('from',$2::timestamptz,'to',$3::timestamptz,'assetCoun
 		'acknowledgeSeconds',i.acknowledge_seconds,'recoverySeconds',i.recovery_seconds,
 		'lastGoodSampleId',i.last_good_sample,'detectionUpperBoundSeconds',i.detection_upper_bound_seconds,
 		'triggerSampleId',i.trigger_sample,'recoverySampleId',i.recovery_sample) ORDER BY i.started_at DESC,i.id) FROM sample_refs i),'[]'))
+	|| CASE WHEN $5::int IS NOT NULL THEN jsonb_build_object('sloDeadlines',(
+		SELECT jsonb_build_object(
+			'response',jsonb_build_object('met',response_met,'missed',total-response_met-response_pending,'pending',response_pending),
+			'recovery',jsonb_build_object('met',recovery_met,'missed',total-recovery_met-recovery_pending,'pending',recovery_pending)
+		) FROM deadline_totals)) ELSE '{}'::jsonb END
 FROM combined`

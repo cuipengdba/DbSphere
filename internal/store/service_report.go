@@ -21,6 +21,7 @@ type ServiceReportQuery struct {
 	To           time.Time `json:"to"`
 	Organization string    `json:"organization"`
 	Service      string    `json:"service"`
+	ServiceID    string    `json:"serviceId,omitempty"`
 	AssetGroup   string    `json:"assetGroup"`
 	Tag          string    `json:"tag"`
 }
@@ -28,6 +29,7 @@ type ServiceReportQuery struct {
 func validateServiceReportQuery(q ServiceReportQuery, now time.Time) bool {
 	return !q.From.IsZero() && q.To.After(q.From) && q.To.Sub(q.From) <= 31*24*time.Hour && !q.To.After(now.Add(time.Second)) &&
 		(q.Organization == "" || evidenceUUID.MatchString(q.Organization)) &&
+		(q.ServiceID == "" || evidenceUUID.MatchString(q.ServiceID) && q.Service == "" && q.AssetGroup == "" && q.Tag == "") &&
 		(q.Service == "" || validChangeText(q.Service, 56)) && (q.AssetGroup == "" || validChangeText(q.AssetGroup, 150)) &&
 		(q.Tag == "" || validChangeText(q.Tag, 64))
 }
@@ -55,7 +57,7 @@ func (s *Postgres) ServiceReport(ctx context.Context, ids []string, q ServiceRep
 		return nil, ErrServiceReportInput
 	}
 	org, err := requestedOrganization(ctx, q.Organization, "")
-	if err != nil || save && org == "" {
+	if err != nil || save && q.ServiceID == "" && org == "" {
 		return nil, ErrServiceReportInput
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -66,20 +68,38 @@ func (s *Postgres) ServiceReport(ctx context.Context, ids []string, q ServiceRep
 	}
 	defer tx.Rollback(ctx)
 	var assetIDs []string
-	err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT a.id::text FROM assets a
+	var service ServiceCatalogEntry
+	var response, recovery *int
+	if q.ServiceID != "" {
+		service, err = readServiceCatalog(ctx, tx, ids, org, q.ServiceID, false)
+		if err != nil {
+			return nil, err
+		}
+		assetIDs, org = service.AssetIDs, service.Organization
+		q.Organization = org
+		response, recovery = &service.Objectives.ResponseSeconds, &service.Objectives.RecoverySeconds
+	} else {
+		err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT a.id::text FROM assets a
 		WHERE ($1::uuid[] IS NULL OR a.id=ANY($1)) AND ($2::uuid IS NULL OR a.organization_id=$2)
 		AND ($3='' OR ('service:'||$3)=ANY(a.tags)) AND ($4='' OR a.cluster_name=$4)
 		AND ($5='' OR $5=ANY(a.tags)) ORDER BY a.id LIMIT $6)`, ids, nullable(org), q.Service, q.AssetGroup, q.Tag, serviceReportAssetLimit+1).Scan(&assetIDs)
-	if err != nil {
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(assetIDs) > serviceReportAssetLimit {
 		return nil, ErrServiceReportLimit
 	}
 	var report json.RawMessage
-	err = tx.QueryRow(ctx, serviceReportSQL, assetIDs, q.From, q.To, interval).Scan(&report)
+	err = tx.QueryRow(ctx, serviceReportSQL, assetIDs, q.From, q.To, interval, response, recovery).Scan(&report)
 	if err != nil {
 		return nil, err
+	}
+	if q.ServiceID != "" {
+		report, err = addServiceObjectives(report, service)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if save {
 		if len(assetIDs) == 0 {
@@ -116,7 +136,8 @@ func (s *Postgres) ListServiceReports(ctx context.Context, ids []string, org str
 		return nil, ErrServiceReportInput
 	}
 	rows, err := s.queryJSON(ctx, `SELECT jsonb_build_object('id',id,'organizationId',organization_id,'query',query,
-		'creator',creator,'createdAt',created_at,'signedBy',signed_by,'signedAt',signed_at)
+		'creator',creator,'createdAt',created_at,'signedBy',signed_by,'signedAt',signed_at,
+		'serviceName',report#>>'{catalogService,name}')
 		FROM service_reports WHERE ($1::uuid IS NULL OR organization_id=$1) AND ($2::uuid[] IS NULL OR asset_ids <@ $2)
 		AND `+serviceReportAssetsSQL+` ORDER BY created_at DESC,id LIMIT 50`, nullable(organization), ids)
 	return map[string]any{"reports": rows}, err

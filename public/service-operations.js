@@ -3,6 +3,7 @@
 window.DbSphereServiceOperations = (() => {
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
   const reportPath = '/api/service-reports';
+  const catalogPath = '/api/service-catalog';
   const routesPath = '/api/admin/notification-routes';
   const states = {draft:'草稿', rejected:'已驳回', archived:'已归档'};
   const channelNames = {webhook:'Webhook', email:'邮件', operations_webhook:'组织运维 Webhook'};
@@ -58,6 +59,20 @@ window.DbSphereServiceOperations = (() => {
     ['可用资产时长', duration(report.availableSeconds)], ['故障资产时长', duration(report.unavailableSeconds)],
     ['计划维护', duration(report.maintenanceSeconds)], ['缺采', duration(report.missingSeconds)]
   ];
+  const objectiveStates = {met:'达标', missed:'未达标', insufficient_coverage:'证据不足', no_data:'无可评估时长'};
+  function objectiveMetrics(report) {
+    const {objectives} = report.catalogService;
+    const budget = report.errorBudget;
+    const deadline = counts => `达标 ${counts.met} · 超时 ${counts.missed} · 未到期 ${counts.pending}`;
+    return [
+      [`可用性目标 ${percent(objectives.availabilityPercent)}`, objectiveStates[budget.availabilityState]],
+      [`采集覆盖目标 ${percent(objectives.coveragePercent)}`, objectiveStates[budget.coverageState]],
+      ['错误预算', `允许 ${duration(budget.allowedSeconds)} · 已用 ${duration(budget.spentSeconds)} · 剩余 ${duration(budget.remainingSeconds)}`],
+      ['缺采未知时长', duration(budget.unknownSeconds)],
+      [`确认时限 ${duration(objectives.responseSeconds)}`, deadline(report.sloDeadlines.response)],
+      [`恢复时限 ${duration(objectives.recoverySeconds)}`, deadline(report.sloDeadlines.recovery)]
+    ];
+  }
   const terms = values => {
     const el = node('dl', '', 'sample-fields');
     for (const [term, value] of values) el.append(node('dt', term), node('dd', value));
@@ -79,6 +94,11 @@ window.DbSphereServiceOperations = (() => {
       '可用率按有效观测计算。维护和缺采单列。发现用时为有连续样本时的上界。',
       ...metrics(report).map(([name, value]) => `${name} ${value}`)];
     if (saved) lines.push(`报告 ID ${saved.id} · ${saved.signedAt ? `签收 ${saved.signedBy} ${saved.signedAt} ${saved.signoffNote}` : '待签收'}`);
+    if (report.catalogService) {
+      const service = report.catalogService;
+      lines.push(`服务 ${service.name} · 负责人 ${service.owner} · 修订 ${service.revision}`,
+        ...objectiveMetrics(report).map(([name, value]) => `${name} ${value}`));
+    }
     for (const asset of report.assets) {
       lines.push('', `${asset.organization} / ${asset.name} / ${asset.id}`,
         `可用 ${duration(asset.availableSeconds)} · 故障 ${duration(asset.unavailableSeconds)} · 维护 ${duration(asset.maintenanceSeconds)} · 缺采 ${duration(asset.missingSeconds)}`);
@@ -90,6 +110,69 @@ window.DbSphereServiceOperations = (() => {
     if (report.incidentCount > report.incidents.length) lines.push('报告附带最近 100 个事件的明细。');
     download(`dbsphere-service-report${saved ? '-' + saved.id : ''}.txt`, lines.join('\n') + '\n');
   }
+
+  function catalogEditor(root, context, organization, entries, onSaved) {
+    const {api} = context;
+    const message = status();
+    const editor = node('div');
+    const picker = select(root, '编辑服务', [['', '新建服务'], ...entries.map(entry =>
+      [entry.id, entry.name + (entry.archived ? '（已归档）' : '')])]);
+    root.append(message, editor);
+    let load = 0;
+    async function edit() {
+      const request = ++load;
+      const entry = entries.find(value => value.id === picker.value);
+      editor.replaceChildren();
+      message.textContent = '正在读取组织资产…';
+      try {
+        const {assets} = await api('/api/assets');
+        if (request !== load || !root.isConnected) return;
+        const form = node('form', '', 'response-form');
+        const name = field(form, '服务名称', input('text', entry?.name || '', {maxLength:80, required:true}));
+        const owner = field(form, '负责人', input('text', entry?.owner || '', {maxLength:120, required:true}));
+        const members = Object.assign(node('select'), {multiple:true, size:8});
+        for (const asset of assets.filter(asset => asset.organizationId === organization)) {
+          const workload = [asset.k8sCluster, asset.namespace, asset.workload].filter(Boolean).join('/');
+          const option = new Option(`${asset.name} · ${asset.runtime}${workload ? ' · ' + workload : ''} · ${asset.id}`, asset.id);
+          option.selected = entry?.assetIds.includes(asset.id) || false;
+          members.add(option);
+        }
+        field(form, '服务资产和 Kubernetes 工作负载（可多选）', members);
+        const defaults = {availabilityPercent:99.9, coveragePercent:99, responseSeconds:900, recoverySeconds:3600};
+        const definitions = [
+          ['availabilityPercent', '可用性目标（%）', 0.0001, 100],
+          ['coveragePercent', '采集覆盖目标（%）', 0.0001, 100],
+          ['responseSeconds', '事件确认时限（秒）', 1, 604800],
+          ['recoverySeconds', '事件恢复时限（秒）', 1, 2678400]
+        ];
+        const objectives = definitions.map(([key, label, min, max]) => [key, field(form, label,
+          input('number', entry?.objectives[key] ?? defaults[key], {min, max, step:min, required:true}))]);
+        const state = entry && select(form, '服务状态', [['active', '启用'], ['archived', '归档']], entry.archived ? 'archived' : 'active');
+        const save = node('button', '保存服务');
+        form.append(save);
+        form.addEventListener('submit', async event => {
+          event.preventDefault();
+          save.disabled = picker.disabled = true;
+          message.textContent = '正在保存服务…';
+          try {
+            const result = await api(entry ? `${catalogPath}/${entry.id}` : catalogPath, entry ? 'PUT' : 'POST', {
+              organization, name:name.value.trim(), owner:owner.value.trim(), revision:entry?.revision || 0,
+              assetIds:Array.from(members.selectedOptions, option => option.value),
+              objectives:Object.fromEntries(objectives.map(([key, control]) => [key, Number(control.value)])),
+              archived:state?.value === 'archived'
+            });
+            await onSaved(result);
+          } catch (error) { message.textContent = error.message; }
+          finally { save.disabled = picker.disabled = false; }
+        });
+        editor.replaceChildren(form);
+        message.textContent = '';
+      } catch (error) { if (request === load) message.textContent = error.message; }
+    }
+    picker.addEventListener('change', () => void edit());
+    void edit();
+  }
+
   function reports(root, params, context) {
     const {api, role, formatTime} = context;
     const canWrite = ['admin', 'operator'].includes(role);
@@ -106,19 +189,68 @@ window.DbSphereServiceOperations = (() => {
     const from = dateField('from', '起始时间', now - 86400000);
     const to = dateField('to', '截止时间', now);
     const organization = orgSelect(form, context, params.get('organization') ?? (canWrite ? context.defaultOrganization : ''), true);
+    const catalog = select(form, '服务目录', [['', '按旧标签或资产筛选']]);
     const service = field(form, '服务名（service: 标签）', input('text', params.get('service') || '', {maxLength:56}));
     const assetGroup = field(form, '资产组（集群名）', input('text', params.get('assetGroup') || '', {maxLength:150}));
     const tag = field(form, '资产标签', input('text', params.get('tag') || '', {maxLength:64}));
+    const directory = node('details', '', 'settings-details');
+    const directoryBody = node('div');
+    directory.append(node('summary', '管理服务目录'), directoryBody);
+    const catalogStatus = status();
     const submit = node('button', '生成规则报告');
     submit.type = 'submit';
     const save = button('保存报告快照', () => { if (form.reportValidity()) void request(true); });
     form.append(submit);
     if (canWrite) form.append(save);
     const filters = () => ({from:new Date(from.value).toISOString(), to:new Date(to.value).toISOString(),
-      organization:organization.value, service:service.value.trim(), assetGroup:assetGroup.value.trim(), tag:tag.value.trim()});
+      organization:organization.value, serviceId:catalog.value,
+      service:catalog.value ? '' : service.value.trim(), assetGroup:catalog.value ? '' : assetGroup.value.trim(),
+      tag:catalog.value ? '' : tag.value.trim()});
+    function toggleFilters() {
+      for (const control of [service, assetGroup, tag]) control.disabled = control.parentElement.hidden = Boolean(catalog.value);
+    }
+    let catalogRequest = 0;
+    async function loadCatalog(selected = '') {
+      const request = ++catalogRequest;
+      const org = organization.value;
+      catalog.replaceChildren(new Option('按旧标签或资产筛选', ''));
+      directoryBody.replaceChildren();
+      catalog.disabled = true;
+      toggleFilters();
+      try {
+        const entries = await api(catalogPath + '?' + new URLSearchParams({organization:org}));
+        if (request !== catalogRequest || !root.contains(catalog)) return false;
+        for (const entry of entries.filter(entry => !entry.archived || entry.id === selected)) {
+          catalog.add(new Option(entry.name + (entry.archived ? '（已归档）' : ''), entry.id));
+        }
+        if (selected) catalog.value = selected;
+        if (catalog.selectedIndex < 0) catalog.value = '';
+        toggleFilters();
+        catalogStatus.textContent = selected && !catalog.value ? '该服务不可见。' : '';
+        if (canWrite && directory.open && org) {
+          catalogEditor(directoryBody, context, org, entries, async entry => {
+            await loadCatalog(entry.archived ? '' : entry.id);
+            catalogStatus.textContent = '服务目录已保存。';
+          });
+        } else if (canWrite && !org) {
+          directoryBody.append(node('p', '请选择要管理的客户组织。', 'hint'));
+        }
+        return !selected || Boolean(catalog.value);
+      } catch (error) {
+        if (request === catalogRequest) catalogStatus.textContent = error.message;
+        return false;
+      } finally {
+        if (request === catalogRequest) catalog.disabled = false;
+      }
+    }
     let busy = false;
     function render(report, saved, origin) {
       const result = document.createDocumentFragment();
+      if (report.catalogService) {
+        const entry = report.catalogService;
+        result.append(node('h3', entry.name),
+          node('p', `负责人 ${entry.owner} · 目录修订 ${entry.revision}`), terms(objectiveMetrics(report)));
+      }
       result.append(node('h3', '可用性与采样覆盖'), node('p', `${formatTime(report.from)} 至 ${formatTime(report.to)} · ${report.assetCount} 个资产`),
         terms(metrics(report)), node('p', '统计使用资产时长。可用率按有效观测计算。维护和缺采单列。', 'hint'),
         button('导出文本报告', () => exportReport(report, saved)));
@@ -180,8 +312,9 @@ window.DbSphereServiceOperations = (() => {
     }
     function request(persist, restore = false) {
       return perform(async () => {
+        if (catalog.disabled) throw new Error('正在读取服务目录，请稍后再试。');
         const query = filters();
-        if (persist && !query.organization) throw new Error('保存前请选择客户组织。');
+        if (persist && !query.organization && !query.serviceId) throw new Error('保存前请选择客户组织。');
         const result = await (persist ? api(reportPath, 'POST', query) : api(reportPath + '?' + new URLSearchParams(query)));
         if (!root.contains(output)) return;
         const origin = route('service-reports', persist ? {id:result.id} : query);
@@ -198,7 +331,7 @@ window.DbSphereServiceOperations = (() => {
         if (organization.value !== selected) return;
         history.replaceChildren(node('h3', '最近保存的报告'), ...(data.reports || []).map(record => {
           const item = node('p');
-          item.append(link(`${formatTime(record.createdAt)} · ${record.query.service || '全部服务'} · ${record.signedAt ? '已签收' : '待签收'}`,
+          item.append(link(`${formatTime(record.createdAt)} · ${record.serviceName || record.query.service || '全部服务'} · ${record.signedAt ? '已签收' : '待签收'}`,
             route('service-reports', {id:record.id})));
           return item;
         }));
@@ -206,8 +339,12 @@ window.DbSphereServiceOperations = (() => {
       } catch (error) { history.replaceChildren(node('p', error.message, 'warning')); }
     }
     form.addEventListener('submit', event => { event.preventDefault(); void request(false); });
-    organization.addEventListener('change', () => void list());
-    root.replaceChildren(form, message, output, history);
+    catalog.addEventListener('change', toggleFilters);
+    directory.addEventListener('toggle', () => { if (directory.open) void loadCatalog(catalog.value); });
+    organization.addEventListener('change', () => { void loadCatalog(); void list(); });
+    root.replaceChildren(form, catalogStatus, ...(canWrite ? [directory] : []), message, output, history);
+    const initialService = params.get('serviceId') || '';
+    const catalogReady = loadCatalog(initialService);
     void list();
     const id = params.get('id');
     if (uuid.test(id || '')) {
@@ -216,7 +353,9 @@ window.DbSphereServiceOperations = (() => {
         render(saved.report, saved, route('service-reports', {id}));
         message.textContent = '';
       });
-    } else if (params.has('from') && params.has('to')) void request(false, true);
+    } else if (params.has('from') && params.has('to')) {
+      void catalogReady.then(visible => { if (!initialService || visible) void request(false, true); });
+    }
   }
 
   function routes(root, _params, context) {

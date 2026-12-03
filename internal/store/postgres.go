@@ -593,6 +593,9 @@ func (s *Postgres) Migrate(ctx context.Context) error {
 	if err := migrateAIRunbooks(ctx, tx); err != nil {
 		return fmt.Errorf("migrate enterprise AI runbooks: %w", err)
 	}
+	if err := migrateServiceCatalog(ctx, tx); err != nil {
+		return fmt.Errorf("migrate service catalog: %w", err)
+	}
 	if err := seedGoRules(ctx, tx); err != nil {
 		return fmt.Errorf("seed supported Go alert rules: %w", err)
 	}

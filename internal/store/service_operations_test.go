@@ -128,6 +128,7 @@ func TestServiceOperationsPG18(t *testing.T) {
 		i.DetectionUpperBoundSeconds != 10 || i.AcknowledgeSeconds != 15 || i.RecoverySeconds != 90 {
 		t.Fatalf("event evidence: %+v", i)
 	}
+	verifyServiceCatalog(t, pg, scoped, org.ID, asset.ID, query, eventID)
 	if _, err := pg.SavedServiceReport(scoped, []string{}, saved.ID, nil); !errors.Is(err, ErrServiceReportConflict) {
 		t.Fatalf("empty scope bypass: %v", err)
 	}
@@ -155,5 +156,77 @@ func TestServiceOperationsPG18(t *testing.T) {
 	}
 	if _, err := pg.ReadPostmortem(scoped, []string{asset.ID}, eventID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func verifyServiceCatalog(t *testing.T, pg *Postgres, ctx context.Context, org, asset string, query ServiceReportQuery, event string) {
+	t.Helper()
+	defer pg.pool.Exec(ctx, `DELETE FROM service_catalog WHERE organization_id=$1`, org)
+	in := ServiceCatalogInput{
+		Name: "Ledger", Owner: "DBA", AssetIDs: []string{asset},
+		Objectives: ServiceObjectives{AvailabilityPercent: 90, CoveragePercent: 85, ResponseSeconds: 20, RecoverySeconds: 75},
+	}
+	entry, err := pg.SaveServiceCatalog(ctx, []string{asset}, "", in)
+	if err != nil || entry.Revision != 1 {
+		t.Fatalf("create catalog: %+v %v", entry, err)
+	}
+	if _, err := pg.SaveServiceCatalog(ctx, []string{}, "", in); !errors.Is(err, ErrServiceReportInput) {
+		t.Fatalf("out of scope membership accepted: %v", err)
+	}
+	if entries, err := pg.ServiceCatalog(ctx, []string{}, ""); err != nil || len(entries) != 0 {
+		t.Fatalf("catalog leaked to empty scope: %+v %v", entries, err)
+	}
+	query.Service, query.AssetGroup, query.Tag, query.ServiceID = "", "", "", entry.ID
+	if _, err := pg.ServiceReport(ctx, []string{}, query, 10, false); !errors.Is(err, ErrServiceCatalogNotFound) {
+		t.Fatalf("report leaked to empty scope: %v", err)
+	}
+	raw, err := pg.ServiceReport(ctx, []string{asset}, query, 10, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		ID string
+		Report struct {
+			CatalogService ServiceCatalogEntry
+			ErrorBudget    serviceErrorBudget
+			SLODeadlines   struct {
+				Response, Recovery struct{ Met, Missed, Pending int }
+			}
+			Incidents []struct{ ID string }
+		}
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	got := saved.Report
+	if got.CatalogService.ID != entry.ID || got.ErrorBudget.EligibleSeconds != 115 ||
+		got.ErrorBudget.AllowedSeconds != 11.5 || got.ErrorBudget.SpentSeconds != 15 || got.ErrorBudget.UnknownSeconds != 75 ||
+		got.ErrorBudget.Availability != "missed" || got.ErrorBudget.Coverage != "missed" ||
+		got.SLODeadlines.Response.Met != 1 || got.SLODeadlines.Recovery.Missed != 1 ||
+		len(got.Incidents) != 1 || got.Incidents[0].ID != event {
+		t.Fatalf("wrong catalog report: %s", raw)
+	}
+	entry.Owner = "Operations"
+	updated, err := pg.SaveServiceCatalog(ctx, []string{asset}, entry.ID, entry.ServiceCatalogInput)
+	if err != nil || updated.Revision != 2 {
+		t.Fatalf("update catalog: %+v %v", updated, err)
+	}
+	if _, err := pg.SaveServiceCatalog(ctx, []string{asset}, entry.ID, entry.ServiceCatalogInput); !errors.Is(err, ErrServiceCatalogConflict) {
+		t.Fatalf("stale revision accepted: %v", err)
+	}
+	snapshot, err := pg.SavedServiceReport(ctx, []string{asset}, saved.ID, nil)
+	if err != nil || json.Unmarshal(snapshot, &saved) != nil || saved.Report.CatalogService.Owner != "DBA" {
+		t.Fatalf("catalog revision changed saved snapshot: %s %v", snapshot, err)
+	}
+	if _, err := pg.pool.Exec(ctx, `UPDATE assets SET organization_id=$2 WHERE id=$1`, asset, DefaultOrganizationID); err != nil {
+		t.Fatal(err)
+	}
+	defer pg.pool.Exec(ctx, `UPDATE assets SET organization_id=$2 WHERE id=$1`, asset, org)
+	if _, err := pg.SavedServiceReport(ctx, nil, saved.ID, nil); !errors.Is(err, ErrServiceReportConflict) {
+		t.Fatalf("snapshot from a moved asset is still visible: %v", err)
+	}
+	entries, err := pg.ServiceCatalog(ctx, nil, org)
+	if err != nil || len(entries) != 1 || len(entries[0].AssetIDs) != 0 || entries[0].Revision != 3 {
+		t.Fatalf("asset move did not clear membership and bump revision: %+v %v", entries, err)
 	}
 }
