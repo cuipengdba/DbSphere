@@ -28,6 +28,15 @@ type haPoint struct {
 	EntryRole   string          `json:"entryRole"`
 	Backend     string          `json:"backend"`
 	BackendID   string          `json:"backendId"`
+	ReadEntry   string          `json:"readEntry,omitempty"`
+	ReadStatus  string          `json:"readStatus,omitempty"`
+	ReadRole    string          `json:"readRole,omitempty"`
+	ReadBackend string          `json:"readBackend,omitempty"`
+	ReadService string          `json:"readService,omitempty"`
+	SyncPolicy  *string         `json:"syncPolicy,omitempty"`
+	SyncPeers   *int            `json:"syncPeers,omitempty"`
+	PoolStatus  string          `json:"poolStatus,omitempty"`
+	PoolWaiting *float64        `json:"poolWaiting,omitempty"`
 	Position    string          `json:"position"`
 	Timeline    string          `json:"timeline"`
 	ReplayGap   *float64        `json:"replayGap"`
@@ -49,6 +58,16 @@ func haHistoryPoint(runtime string, sample sampleObservation) haPoint {
 	point.BackendID = stringValue(probe["serverUuid"])
 	if serverID, ok := numeric(probe["serverId"]); ok && serverID > 0 {
 		point.BackendID = strconv.FormatUint(uint64(serverID), 10)
+	}
+	if assets.IsPostgreSQLRuntime(runtime) {
+		read := object(route["readProbe"])
+		point.ReadEntry, point.ReadStatus = stringValue(route["readEntry"]), stringValue(route["readStatus"])
+		point.ReadRole, point.ReadBackend = stringValue(read["role"]), stringValue(read["backend"])
+		point.ReadService = stringValue(object(route["readService"])["name"])
+		point.PoolStatus = stringValue(object(m["pgbouncer"])["status"])
+		if signal := readGoSignal("pgbouncer.waiting_clients", m, sample.At); signal.Available {
+			point.PoolWaiting = &signal.Value
+		}
 	}
 	if sample.Status != "ok" && object(m["collector"])["pgStatus"] != "ok" {
 		return point
@@ -75,18 +94,33 @@ func haHistoryPoint(runtime string, sample sampleObservation) haPoint {
 			}
 		case "primary":
 			point.ReplayScope = "sender_wal"
-			links := object(object(diagnostics["replicationLinks"])["data"])
+			syncPolicy := object(diagnostics["synchronousReplication"])
+			if names, ok := object(syncPolicy["data"])["standbyNames"].(string); syncPolicy["status"] == "ok" && ok {
+				point.SyncPolicy = &names
+			}
+			observed := object(diagnostics["replicationLinks"])
+			links := object(observed["data"])
 			peers := list(links["links"])
-			if total, ok := numeric(links["total"]); ok && total == float64(len(peers)) && total > 0 {
+			if total, ok := numeric(links["total"]); ok && total == float64(len(peers)) {
 				var maxGap float64
-				complete := true
-				for _, peer := range peers {
-					gap, ok := numeric(object(peer)["replayGapBytes"])
-					complete = complete && ok && gap >= 0 && object(peer)["state"] == "streaming"
+				complete, syncKnown := total > 0, observed["status"] == "ok"
+				synchronous := 0
+				for _, raw := range peers {
+					peer := object(raw)
+					gap, ok := numeric(peer["replayGapBytes"])
+					state, syncState := stringValue(peer["state"]), stringValue(peer["syncState"])
+					complete = complete && ok && gap >= 0 && state == "streaming"
+					syncKnown = syncKnown && state != "" && syncState != ""
+					if state == "streaming" && (syncState == "sync" || syncState == "quorum") {
+						synchronous++
+					}
 					maxGap = max(maxGap, gap)
 				}
 				if complete {
 					point.setGap(maxGap)
+				}
+				if syncKnown {
+					point.SyncPeers = &synchronous
 				}
 			}
 		}
@@ -250,6 +284,24 @@ func haChanges(previous, current haPoint) []string {
 		current.EntryRole != previous.EntryRole || current.Backend != previous.Backend || current.BackendID != previous.BackendID) {
 		changes = append(changes, "route")
 	}
+	if current.ReadEntry != previous.ReadEntry {
+		changes = append(changes, "read_entry_configuration")
+	} else if current.ReadEntry != "" && (current.ReadStatus != previous.ReadStatus ||
+		current.ReadRole != previous.ReadRole || current.ReadBackend != previous.ReadBackend) {
+		changes = append(changes, "read_route")
+	}
+	if current.Node != "" && current.Node == previous.Node && current.SyncPeers != nil && previous.SyncPeers != nil &&
+		*current.SyncPeers != *previous.SyncPeers {
+		changes = append(changes, "synchronous_peers")
+	}
+	if current.Node != "" && current.Node == previous.Node && current.SyncPolicy != nil && previous.SyncPolicy != nil &&
+		*current.SyncPolicy != *previous.SyncPolicy {
+		changes = append(changes, "synchronous_policy")
+	}
+	if current.PoolStatus != previous.PoolStatus || (current.PoolWaiting != nil && previous.PoolWaiting != nil &&
+		(*current.PoolWaiting > 0) != (*previous.PoolWaiting > 0)) {
+		changes = append(changes, "pooler")
+	}
 	return changes
 }
 
@@ -277,7 +329,7 @@ func (s *Postgres) haHistory(ctx context.Context, assetID string, params url.Val
 		JOIN recent r ON ev.payload_json->>'sampleId'=r.id::text
 		WHERE e.asset_id=$1 AND (e.ended_at IS NULL OR e.ended_at>=$2) AND e.started_at<$3
 		AND ev.observed_at>=$2 AND ev.observed_at<$3 AND ($5='' OR e.id=NULLIF($5,'')::uuid)
-		AND e.event_group IN ('availability','telemetry','replication','mysql_ha_entry','mysql_ha_replication',
+		AND e.event_group IN ('availability','telemetry','replication','postgres_ha_read_entry','mysql_ha_entry','mysql_ha_replication',
 			'mariadb_ha_entry','mariadb_ha_replication','sqlserver_ha_entry','sqlserver_ha_replication',
 			'dm8_ha_role','dm8_ha_replication','dm8_ha_archive','kingbase_ha_role','kingbase_ha_replication','kingbase_ha_archive')
 		AND (ev.kind IN ('routing_observed','alert_firing','alert_recovered','collection_error','collection_recovered','recovery_verified')

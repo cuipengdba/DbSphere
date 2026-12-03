@@ -262,3 +262,55 @@ func selectedServiceRoute(entry string, kube map[string]any) map[string]any {
 	}
 	return nil
 }
+
+func addReadRoute(route map[string]any, settings RoutingSettings, probe collector.RouteProbe, database string, kube map[string]any) {
+	status := probe.Status
+	if status == "ok" {
+		switch {
+		case probe.Role != "standby" || probe.Database != database:
+			status = "misrouted"
+		case probe.Backend == "":
+			status = "backend_unknown"
+		}
+	}
+	route["readEntry"], route["readProbe"], route["readStatus"] = settings.ReadEntry, probe, status
+	route["readDatabase"] = database
+	if settings.Kind == "k8s_service" {
+		if service := selectedServiceRoute(settings.ReadEntry, kube); service != nil {
+			route["readService"] = service
+		}
+	}
+}
+
+const postgresReadEntryGroup = "postgres_ha_read_entry"
+
+func recordPostgresReadEntryEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID string, metrics map[string]any, now time.Time) error {
+	route := object(metrics["routing"])
+	entry, status := stringValue(route["readEntry"]), stringValue(route["readStatus"])
+	if entry == "" {
+		return nil
+	}
+	switch status {
+	case "misrouted", "unreachable", "dns_error", "timeout":
+	case "ok":
+		// A healthy new endpoint cannot close the old endpoint's incident.
+		var same bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM open_event_groups o JOIN evidence ev ON ev.event_id=o.event_id
+			WHERE o.asset_id=$1 AND o.event_group=$2 AND ev.kind=$2
+			AND ev.payload_json->'route'->>'entry'=$3 AND ev.payload_json->'route'->>'kind'=$4
+			AND ev.payload_json->'route'->>'database'=$5)`, assetID, postgresReadEntryGroup, entry, route["kind"],
+			route["readDatabase"]).Scan(&same)
+		if err != nil || !same {
+			return err
+		}
+	default:
+		return nil
+	}
+	probe := object(route["readProbe"])
+	evidence := map[string]any{"entry": entry, "kind": route["kind"], "status": status, "probe": probe,
+		"database": route["readDatabase"], "service": route["readService"]}
+	payload := map[string]any{"route": evidence}
+	return recordEngineObservationEvent(ctx, tx, assetID, sampleID, now, postgresReadEntryGroup, "PostgreSQL 备库入口异常",
+		"PostgreSQL 入口只读探测", status != "ok", payload, payload)
+}

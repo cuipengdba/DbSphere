@@ -587,7 +587,8 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 		if json.Unmarshal(item.Payload, &payload) != nil {
 			continue
 		}
-		if item.Kind != "alert_firing" && item.Kind != "alert_unsuppressed" && item.Kind != "routing_observed" {
+		if item.Kind != "alert_firing" && item.Kind != "alert_unsuppressed" && item.Kind != "routing_observed" &&
+			item.Kind != postgresReadEntryGroup {
 			continue
 		}
 		sampleID := stringValue(payload["sampleId"])
@@ -603,6 +604,23 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 			"operator": payload["operator"], "threshold": payload["threshold"],
 			"at": item.ObservedAt, "evidenceId": item.ID}
 		supports := []string{item.ID, "sample:" + sampleID}
+		if item.Kind == postgresReadEntryGroup {
+			route := object(sample.Metrics["routing"])
+			probe := object(route["readProbe"])
+			status := stringValue(route["readStatus"])
+			if status == "misrouted" {
+				addCandidate(postgresReadEntryGroup, "备库入口实际落点与配置不符", "medium", supports,
+					[]string{"复核代理配置和其他连接的负载均衡结果"},
+					"只读探测记录了一次实际连接的后端角色和数据库。",
+					map[string]any{"entry": route["readEntry"], "backend": probe["backend"], "role": probe["role"],
+						"database": probe["database"], "expectedDatabase": route["readDatabase"]}, item.ObservedAt, nil)
+			} else if status == "dns_error" || status == "unreachable" || status == "timeout" {
+				addCandidate(postgresReadEntryGroup, "备库入口未能建立有效连接", "low", supports,
+					[]string{"从采集节点复核 DNS、网络和代理状态"},
+					"探测失败时后端角色缺采。", map[string]any{"entry": route["readEntry"], "status": status}, item.ObservedAt, nil)
+			}
+			continue
+		}
 		if code, containerMetric := strings.CutPrefix(metric, "container."); containerMetric {
 			if title, known := storageFindings[code]; known && number(payload["value"]) > 0 {
 				detail := object(payload["detail"])

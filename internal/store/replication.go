@@ -59,6 +59,8 @@ const replicationTopologySQL = `WITH metadata AS (
 		'writeEntry',metrics_json#>'{routing,entry}','writeStatus',metrics_json#>'{routing,status}',
 		'writeBackend',metrics_json#>'{routing,probe,backend}','readEntry',metrics_json#>'{routing,readEntry}',
 		'readStatus',metrics_json#>'{routing,readStatus}','readRole',metrics_json#>'{routing,readProbe,role}',
+		'readBackend',metrics_json#>'{routing,readProbe,backend}',
+		'synchronousStandbyNames',metrics_json#>'{diagnostics,synchronousReplication,data,standbyNames}',
 		'patroniRoles',(SELECT jsonb_object_agg(m->>'name',m->'role')
 			FROM jsonb_array_elements(coalesce(metrics_json#>'{patroni,members}','[]')) m WHERE m->>'name' IS NOT NULL),
 		'services',metrics_json#>'{k8s,services}',

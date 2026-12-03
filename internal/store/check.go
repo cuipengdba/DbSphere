@@ -425,11 +425,7 @@ func (s *Postgres) checkAsset(ctx context.Context, id string, key []byte, lease 
 	if routeSettings.Kind != "" {
 		route := routeAssessment(routeSettings, routeProbe, metrics, kube, pooler, haproxy, target.Username)
 		if routeSettings.ReadEntry != "" {
-			readStatus := readProbe.Status
-			if readStatus == "ok" && readProbe.Role != "standby" {
-				readStatus = "misrouted"
-			}
-			route["readEntry"], route["readProbe"], route["readStatus"] = routeSettings.ReadEntry, readProbe, readStatus
+			addReadRoute(route, routeSettings, readProbe, target.Database, kube)
 		}
 		metrics["routing"] = route
 	}
@@ -879,6 +875,9 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 		}
 		if err := recordObservedChanges(ctx, tx, id, previousID, sampleID, previousAt, now, previous, observed); err != nil {
 			return CheckResult{}, fmt.Errorf("record observed changes: %w", err)
+		}
+		if err := recordPostgresReadEntryEvent(ctx, tx, id, sampleID, observed, now); err != nil {
+			return CheckResult{}, fmt.Errorf("record PostgreSQL standby entry event: %w", err)
 		}
 		if err := s.applyGoAlerts(ctx, tx, id, sampleID, observed, previous, now, ""); err != nil {
 			return CheckResult{}, fmt.Errorf("evaluate Go alert rules: %w", err)

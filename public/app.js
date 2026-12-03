@@ -71,7 +71,7 @@ const views = {
   sample: ['原始采样', '查看采样时的指标、来源与采集状态。'],
   collection: ['采集历史', '核对计划任务、采集副本和原始采样。'],
   'engine-diagnosis': ['引擎专项诊断', '按采样时间核对异常、同期指标和恢复证据。'],
-  'ha-history': ['主备切换与写入口', '核对直连角色、入口落点和复制进度。'],
+  'ha-history': ['主备切换与访问入口', '核对直连角色、读写入口落点和复制进度。'],
   logs: ['日志分析', '按项目、实例与批次查看日志和原始证据。'],
   grafana: ['观测专题', ''],
   storage: ['基础设施监控', ''],
@@ -827,7 +827,7 @@ async function api(path, method = 'GET', payload, signal) {
 const sampleUUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function haHistoryLink(assetId, event) {
-  const link = cell('a', '主备切换与写入口', 'monitor-link');
+  const link = cell('a', '主备切换与访问入口', 'monitor-link');
   const params = new URLSearchParams({asset: assetId});
   if (event) {
     params.set('event', event.id);
@@ -871,7 +871,10 @@ async function showHAHistory(params) {
     const replay = {caught_up: '已追平观测位点', lagging: '有待回放数据', paused: '回放暂停', stopped: '复制线程停止'};
     const scope = {local_wal: '本机已接收 WAL', sender_wal: '发送端可见链路', received_gtid: '通道已接收 GTID',
       local_native: '本机回放位点', mariadb_replication: 'MariaDB 通道超出配置延迟的时间', sqlserver_redo: '本机重做队列'};
-    const changes = {gap: '采样缺口', role: '直连角色变化', node: '直连节点变化', control: '控制面变化', timeline: '时间线变化', replay: '复制状态变化', route: '入口探测变化', entry_configuration: '入口配置变化'};
+    const changes = {gap: '采样缺口', role: '直连角色变化', node: '直连节点变化', control: '控制面变化', timeline: '时间线变化',
+      replay: '复制状态变化', route: '入口探测变化', entry_configuration: '入口配置变化', read_route: '备库入口变化',
+      read_entry_configuration: '备库入口配置变化', synchronous_peers: '同步副本变化',
+      synchronous_policy: '同步策略变化', pooler: '连接池状态变化'};
     content.replaceChildren(cell('h2', metadata.name), cell('p', `${formatTime(history.from)} 至 ${formatTime(history.to)}`, 'hint'),
       cell('p', '入口落点来自只读连接。追平状态以对应的 WAL、GTID 或厂商位点为范围。事件链接仅引用该事件保存的采样。', 'hint'));
     if (history.impact) {
@@ -898,10 +901,21 @@ async function showHAHistory(params) {
       const control = [point.controller, point.control, roles[point.controlRole], point.conflict && '与直连角色冲突'].filter(Boolean).join(' · ');
       const route = [point.entry, routingStatus[point.entryStatus] || point.entryStatus, point.backend,
         point.backendId, roles[point.entryRole]].filter(Boolean).join(' · ');
+      const read = [point.readEntry, point.readService && `Service ${point.readService}`,
+        routingStatus[point.readStatus] || point.readStatus, point.readBackend, roles[point.readRole]].filter(Boolean).join(' · ');
+      const routes = cell('div');
+      routes.append(cell('div', route || '无入口探测'));
+      if (read) routes.append(cell('div', `备库入口 ${read}`));
+      if (point.poolStatus) {
+        const pool = Number.isFinite(point.poolWaiting) ? `等待客户端 ${point.poolWaiting}` : '统计缺采';
+        routes.append(cell('div', `PgBouncer · ${pool}`));
+      }
       const copying = [replay[point.replayState] || '缺采', scope[point.replayScope], point.timeline, point.position,
-        Number.isFinite(point.replayGap) ? `${point.replayGap} ${point.replayUnit}` : ''].filter(Boolean).join(' · ');
+        Number.isFinite(point.replayGap) ? `${point.replayGap} ${point.replayUnit}` : '',
+        Number.isInteger(point.syncPeers) ? `同步流复制副本 ${point.syncPeers}` : point.syncPolicy !== undefined ? '同步副本缺采' : '',
+        point.syncPolicy !== undefined ? `同步策略 ${point.syncPolicy || '未启用'}` : ''].filter(Boolean).join(' · ');
       return [[formatTime(point.at), ...point.changes.map(change => changes[change])].join(' · '),
-        [roles[point.role] || '角色缺采', point.node].filter(Boolean).join(' · '), control || '未采集', route || '无入口探测', copying, evidence];
+        [roles[point.role] || '角色缺采', point.node].filter(Boolean).join(' · '), control || '未采集', routes, copying, evidence];
     })));
     content.append(layout);
   } catch (error) {
@@ -4480,6 +4494,7 @@ const replayKinds = { trace_span: '应用 Span', event_started: '事件开始', 
   ai_evidence_review: '模型证据审核',
   risk_forecast: '无模型风险预警', risk_forecast_cleared: '风险信号回落',
   routing_observed: '入口诊断更新',
+  postgres_ha_read_entry: 'PostgreSQL 备库入口异常',
   alert_recovery_pending: '开始观察恢复', alert_recovery_cancelled: '异常再次出现',
   notification_delivery: '通知尝试', notification_retry: '通知重试',
   external_alert_firing: '外部告警触发', external_alert_resolved: '外部告警恢复', external_ticket_linked: '外部工单关联',
@@ -6077,7 +6092,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
   if (back) {
     const link = cell('a', storageBack ? '返回容器历史' : back.startsWith('live') ? '返回实时观测' :
       back.startsWith('wallboard') ? '返回监控大屏' : back.startsWith('overview') ? '返回全域总览' :
-        back.startsWith('logs') ? '返回日志调查' : back.startsWith('ha-history') ? '返回主备切换与写入口' : back.startsWith('engine-diagnosis') ?
+        back.startsWith('logs') ? '返回日志调查' : back.startsWith('ha-history') ? '返回主备切换与访问入口' : back.startsWith('engine-diagnosis') ?
           '返回引擎专项诊断' : back.startsWith('service-reports') ? '返回服务报告' : '返回集群同窗', 'monitor-link incident-monitor-return');
     link.href = `#${back}`;
     summary.append(link);
@@ -6724,6 +6739,10 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
       ? `leader ${evidence.payload.leaderCount} 个；其他成员 ${evidence.payload.replicaCount} 个`
       : evidence.payload.reason || evidence.payload.status;
     if (evidence.kind === 'routing_observed') text = `${routingStatus[evidence.payload.detail?.status] || '入口状态更新'} · ${evidence.payload.sampleId}`;
+    if (evidence.kind === 'postgres_ha_read_entry') {
+      const route = evidence.payload.route;
+      text = [route?.entry, routingStatus[route?.status], route?.probe?.backend, renderedRole(route?.probe?.role)].filter(Boolean).join(' · ');
+    }
     if (evidence.kind.startsWith('alert_')) {
       const alert = evidence.payload;
       const prefix = `${alert.ruleId || '规则'} · ${alert.source || '未知来源'}`;
@@ -6835,7 +6854,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
       const reading = Number.isFinite(cloudOffset) ? ` · 与数据库采样相差 ${cloudOffset} 秒` : '';
       row.append(cell('p', `CloudWatch ${rdsCloudStatus(evidence.payload.cloudStatus)}${reading}`, 'hint'));
     }
-    if ((recoverySample || ['collection_error', 'alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'sqlserver_lock_wait', 'oracle_lock_wait', 'oracle_tablespace_capacity', 'oceanbase_request_latency', 'tidb_transaction_wait', 'mongodb_primary_election', 'mongodb_replica_lag', 'clickhouse_replica_backlog', 'clickhouse_disk_capacity', 'rds_cloudwatch_gap', 'mysql_ha_entry', 'mariadb_ha_entry', 'mariadb_ha_replication', 'sqlserver_ha_entry', 'sqlserver_ha_replication', 'greatsql_ha_group'].includes(evidence.kind)) &&
+    if ((recoverySample || ['collection_error', 'alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'sqlserver_lock_wait', 'oracle_lock_wait', 'oracle_tablespace_capacity', 'oceanbase_request_latency', 'tidb_transaction_wait', 'mongodb_primary_election', 'mongodb_replica_lag', 'clickhouse_replica_backlog', 'clickhouse_disk_capacity', 'rds_cloudwatch_gap', 'postgres_ha_read_entry', 'mysql_ha_entry', 'mariadb_ha_entry', 'mariadb_ha_replication', 'sqlserver_ha_entry', 'sqlserver_ha_replication', 'greatsql_ha_group'].includes(evidence.kind)) &&
         sampleUUID.test(evidence.payload.sampleId || '')) {
       const label = recoverySample ? '查看恢复采样' : '查看触发采样';
       const link = cell('a', label, 'monitor-link');

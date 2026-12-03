@@ -434,7 +434,7 @@ func incidentLayer(kind, metric string) string {
 		return "response"
 	case strings.HasPrefix(metric, "container.") || metric == "k8s.pvc_used_percent" || metric == "linux.disk_used_percent":
 		return "storage"
-	case kind == "routing_observed" || strings.HasPrefix(metric, "routing."):
+	case kind == "routing_observed" || kind == postgresReadEntryGroup || strings.HasPrefix(metric, "routing."):
 		return "entry"
 	case strings.HasPrefix(kind, "k8s_") || strings.HasPrefix(metric, "k8s."):
 		return "k8s"

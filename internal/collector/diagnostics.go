@@ -154,6 +154,10 @@ func collectDiagnostics(ctx context.Context, conn *pgx.Conn, major int, inRecove
 		queries = append(queries, diagnosticQuery{"instanceIO", instanceIOSQL})
 	}
 	result := make(map[string]any, len(queries))
+	if !inRecovery {
+		queries = append(queries, diagnosticQuery{"synchronousReplication", `SELECT jsonb_build_object(
+			'standbyNames',current_setting('synchronous_standby_names'))`})
+	}
 	for _, query := range queries {
 		if major < 14 {
 			switch query.name {

@@ -34,6 +34,7 @@ var rcaRuleTitles = map[string]string{
 	"route_backend_mismatch":     "代理入口转发错位",
 	"service_entry_unreachable":  "Kubernetes Service 入口不可达",
 	"route_entry_unreachable":    "数据库入口探测失败",
+	postgresReadEntryGroup:       "PostgreSQL 备库入口探测异常",
 	"mysql_ha_entry":             "MySQL 写入口探测异常",
 	"mariadb_ha_entry":           "MariaDB 写入口探测异常",
 	"sqlserver_ha_entry":         "SQL Server 可用性组监听器探测异常",
