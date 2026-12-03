@@ -783,6 +783,7 @@ func TestGoTraceLinksEarlySDKParentAndPrunesPendingPG18(t *testing.T) {
 	declaredProbability := 0.4
 	ingressAt := now.Add(-11 * time.Minute)
 	parent := trace.Span{TraceID: traceID, SpanID: "1111111111111111", Service: "sdk-checkout",
+		ServiceVersion: "1.3.2", Transport: "messaging", MessageSystem: "kafka",
 		Kind: "service", Start: now.Add(-time.Second), End: now, Status: "ok",
 		SamplingProbability: &declaredProbability, ReceivedAt: ingressAt}
 	if imported, linked, err := pg.SaveTraceBatch(ctx, nil, []trace.Span{parent}); err != nil || imported != 0 || linked != 0 {
@@ -810,7 +811,10 @@ func TestGoTraceLinksEarlySDKParentAndPrunesPendingPG18(t *testing.T) {
 		t.Fatal(err)
 	}
 	encoded, _ := json.Marshal(value)
-	if !strings.Contains(string(encoded), parent.SpanID) || !strings.Contains(string(encoded), child.SpanID) {
+	if !strings.Contains(string(encoded), parent.SpanID) || !strings.Contains(string(encoded), child.SpanID) ||
+		!strings.Contains(string(encoded), `"serviceVersion":"1.3.2"`) ||
+		!strings.Contains(string(encoded), `"transport":"messaging"`) ||
+		!strings.Contains(string(encoded), `"messageSystem":"kafka"`) {
 		t.Fatalf("parent-first SDK trace was incomplete: %s", encoded)
 	}
 	var savedProbability *float64

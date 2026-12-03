@@ -109,8 +109,6 @@ type serviceTraceImpact struct {
 type traceSamplingSummary struct {
 	DeclaredSpans  int      `json:"declaredSpans"`
 	UnknownSpans   int      `json:"unknownSpans"`
-	ServicesWithVersions int `json:"servicesWithVersions"`
-	TransportCount int `json:"transportCount"`
 	MinProbability *float64 `json:"minProbability"`
 	MaxProbability *float64 `json:"maxProbability"`
 }
@@ -119,6 +117,7 @@ type traceClockSummary struct {
 	TimedSpans           int   `json:"timedSpans"`
 	FutureTimestampSpans int   `json:"futureTimestampSpans"`
 	MaxApparentLeadMs    int64 `json:"maxApparentLeadMs"`
+	DelayedSpans         int   `json:"delayedSpans"`
 }
 
 func (s *Postgres) loadEvent(ctx context.Context, id string) (*eventRecord, error) {
@@ -304,8 +303,9 @@ func (s *Postgres) eventWithRCAPolicy(ctx context.Context, id, replayCode string
 	appPVCStatusOmitted := false
 	sampling := traceSamplingSummary{}
 	clock := traceClockSummary{}
-	traceRows, err := s.pool.Query(ctx, `SELECT trace_id,span_id,parent_span_id,service,service_version,transport,message_system,
-		sampling_source,clock_skew_ms,kind,started_at,ended_at,status,backend_pid,query_id,route,
+	traceRows, err := s.pool.Query(ctx, `SELECT trace_id,span_id,parent_span_id,service,
+		coalesce(service_version,''),coalesce(transport,''),coalesce(message_system,''),
+		kind,started_at,ended_at,status,backend_pid,query_id,route,
 		app_pod_reported,app_pod_verified,received_at,sampling_probability,coalesce(endpoint_name,'') FROM trace_spans
 		WHERE asset_id=$1 AND started_at >= $2::timestamptz-interval '10 minutes'
 		AND started_at <= coalesce($3::timestamptz,now())+interval '5 minutes'
@@ -317,8 +317,7 @@ func (s *Postgres) eventWithRCAPolicy(ctx context.Context, id, replayCode string
 	spanSet := map[string]bool{}
 	spanServices := map[string]string{}
 	for traceRows.Next() {
-		var traceID, spanID, service, serviceVersion, transport, messageSystem, samplingSource, kind, spanStatus, route, endpoint string
-		var clockSkewMs *int64
+		var traceID, spanID, service, serviceVersion, transport, messageSystem, kind, spanStatus, route, endpoint string
 		var parentID *string
 		var backendPID *int32
 		var queryID *string
@@ -327,7 +326,7 @@ func (s *Postgres) eventWithRCAPolicy(ctx context.Context, id, replayCode string
 		var receivedAt *time.Time
 		var declaredProbability *float64
 		if err := traceRows.Scan(&traceID, &spanID, &parentID, &service, &serviceVersion, &transport, &messageSystem,
-			&samplingSource, &clockSkewMs, &kind, &at, &endedAt,
+			&kind, &at, &endedAt,
 			&spanStatus, &backendPID, &queryID, &route, &reportedPodJSON, &verifiedPodJSON,
 			&receivedAt, &declaredProbability, &endpoint); err != nil {
 			traceRows.Close()
@@ -344,21 +343,10 @@ func (s *Postgres) eventWithRCAPolicy(ctx context.Context, id, replayCode string
 				value := *declaredProbability
 				sampling.MaxProbability = &value
 			}
-		}
-		if samplingSource == "unknown" {
+		} else {
 			sampling.UnknownSpans++
 		}
-		if serviceVersion != "" {
-			sampling.ServicesWithVersions++
-		}
-		if transport != "" || messageSystem != "" {
-			sampling.TransportCount++
-		}
 		timingAnomaly := false
-		if samplingSource != "" && clockSkewMs == nil {
-			clock.FutureTimestampSpans++
-			timingAnomaly = true
-		}
 		if receivedAt != nil {
 			clock.TimedSpans++
 			if lead := endedAt.Sub(*receivedAt); lead > time.Second {
@@ -367,6 +355,8 @@ func (s *Postgres) eventWithRCAPolicy(ctx context.Context, id, replayCode string
 				if lead.Milliseconds() > clock.MaxApparentLeadMs {
 					clock.MaxApparentLeadMs = lead.Milliseconds()
 				}
+			} else if receivedAt.Sub(endedAt) > 2*time.Minute {
+				clock.DelayedSpans++
 			}
 		}
 		observed := observedTraceSpan{TraceID: traceID, SpanID: spanID, Service: service,
@@ -381,6 +371,7 @@ func (s *Postgres) eventWithRCAPolicy(ctx context.Context, id, replayCode string
 			observed.QueryID = *queryID
 		}
 		observation := requestSpanObservation{observedTraceSpan: observed, Route: route, Endpoint: endpoint,
+			ServiceVersion: serviceVersion, Transport: transport, MessageSystem: messageSystem,
 			Sampling: declaredProbability, ReceivedAt: receivedAt, TimingAnomaly: timingAnomaly,
 			ReportedPod: reportedPodJSON, VerifiedPod: verifiedPodJSON}
 		requestSpans = append(requestSpans, observation)
@@ -726,8 +717,7 @@ func (s *Postgres) RawTrace(ctx context.Context, assetID, traceID string) (any, 
 		'service',service,'kind',kind,'start',started_at,'end',ended_at,'status',status,'backendPid',backend_pid,'queryId',query_id,'route',route,
 		'appPodReported',app_pod_reported,'appPodVerified',app_pod_verified,'endpoint',endpoint_name,
 		'receivedAt',received_at,'declaredSamplingProbability',sampling_probability,
-		'serviceVersion',service_version,'transport',transport,'messageSystem',message_system,
-		'samplingSource',sampling_source,'clockSkewMs',clock_skew_ms)
+		'serviceVersion',service_version,'transport',transport,'messageSystem',message_system)
 		FROM trace_spans WHERE asset_id=$1 AND trace_id=$2 ORDER BY started_at LIMIT 256`, assetID, traceID)
 	if err != nil {
 		return nil, err

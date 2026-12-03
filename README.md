@@ -36,7 +36,7 @@ DbSphere 使用 Go 后端与内嵌静态前端，部署端无需 Node.js。长�
 | Grafana 增强包 | 需要 Prometheus 指标和 Grafana 专题面板 | Docker Engine、Compose v2，内置 PostgreSQL 18、Prometheus 和 Grafana OSS |
 | 原生 systemd 包 | 使用系统服务管理与独立监控库 | Linux systemd、独立可写 PostgreSQL 18 |
 
-正式版提供 Linux amd64 和 arm64 安装包、静态 pgBackRest、SHA-256 清单和 Ed25519 签名。将介质复制到目标机后，核对可信发布公钥与安装包摘要，运行对应架构的安装器，再通过 `/readyz` 确认监控库就绪。 [下载 v5.0.0](https://github.com/cuipengdba/DbSphere/releases/tag/v5.0.0) · [部署与验签](docs/OFFLINE_DEPLOYMENT.md#执行前核对发布签名)
+正式版提供 Linux amd64 和 arm64 安装包、静态 pgBackRest、SHA-256 清单和 Ed25519 签名。将介质复制到目标机后，核对可信发布公钥与安装包摘要，运行对应架构的安装器，再通过 `/readyz` 确认监控库就绪。 [下载 v5.1.0](https://github.com/cuipengdba/DbSphere/releases/tag/v5.1.0) · [部署与验签](docs/OFFLINE_DEPLOYMENT.md#执行前核对发布签名)
 
 ## 企业自托管与 AI
 

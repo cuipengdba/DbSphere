@@ -1,38 +1,36 @@
 package trace
 
-import (
-	"regexp"
-	"strings"
-	"time"
-)
+import "regexp"
 
 var traceToken = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
-func validTraceToken(value string) bool {
-	return value == "" || traceToken.MatchString(value)
+func boundedTraceToken(value string, limit int) string {
+	if len(value) > limit || !traceToken.MatchString(value) {
+		return ""
+	}
+	return value
 }
 
-func samplingSource(probability *float64) string {
-	if probability == nil {
-		return "unknown"
+func firstTraceAttribute(attrs map[string]string, keys ...string) string {
+	for _, key := range keys {
+		if attrs[key] != "" {
+			return attrs[key]
+		}
 	}
-	return "declared"
+	return ""
 }
 
-func traceClockSkew(start, end, received time.Time) *int64 {
-	if received.IsZero() || start.IsZero() || end.Before(start) {
-		return nil
+func spanTransport(attrs map[string]string, database bool) string {
+	switch {
+	case database:
+		return "database"
+	case firstTraceAttribute(attrs, "rpc.system.name", "rpc.system") == "grpc":
+		return "grpc"
+	case boundedTraceToken(attrs["messaging.system"], 64) != "":
+		return "messaging"
+	case boundedTraceToken(firstTraceAttribute(attrs, "http.request.method", "http.method"), 16) != "":
+		return "http"
+	default:
+		return ""
 	}
-	delta := received.Sub(end).Milliseconds()
-	if delta < 0 {
-		delta = -delta
-	}
-	if delta > 24*time.Hour.Milliseconds() {
-		return nil
-	}
-	return &delta
-}
-
-func normalizeTransport(value string) string {
-	return strings.ToLower(strings.TrimSpace(value))
 }

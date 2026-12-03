@@ -5479,40 +5479,78 @@ function connectionStagePanel(report, assetId) {
   return panel;
 }
 
+const traceDatabaseKinds = {
+  postgresql_client:'PostgreSQL', mysql_client:'MySQL', redis_client:'Redis', etcd_client:'etcd',
+  dm8_client:'达梦 DM8', kingbase_client:'金仓 V9'
+};
+const traceTransportNames = {http:'HTTP', grpc:'gRPC', messaging:'消息队列', database:'数据库'};
+const traceServiceLabel = span => span.serviceVersion ? span.service + ' @ ' + span.serviceVersion : span.service;
+const traceTransportLabel = span => [traceTransportNames[span.transport], span.messageSystem].filter(Boolean).join(' · ') || '未知';
+
+function rawTraceDialog() {
+  const dialog = cell('dialog', '', 'log-dialog log-raw');
+  const content = cell('div', '');
+  const close = cell('button', '返回当前事件', 'ghost');
+  close.type = 'button';
+  close.addEventListener('click', () => dialog.close());
+  dialog.append(cell('h3', '原始 Trace'), content, close);
+  async function show(assetId, traceId) {
+    content.replaceChildren(cell('p', '正在读取 Trace…'));
+    dialog.showModal();
+    try {
+      const result = await api(`/api/assets/${assetId}/traces/${traceId}`);
+      if (!dialog.open) return;
+      content.replaceChildren(cell('p', traceId, 'hint'), importTable(
+        ['服务 / 版本','传输','Span','父 Span','开始时间','耗时 ms','状态'],
+        result.spans.map(span => [traceServiceLabel(span), traceTransportLabel(span), span.spanId,
+          span.parentSpanId || '根 Span', formatTime(span.start),
+          String(Date.parse(span.end) - Date.parse(span.start)), span.status === 'error' ? '错误' : '正常'])));
+    } catch (error) {
+      if (dialog.open) content.replaceChildren(cell('p', error.message, 'warning'));
+    }
+  }
+  return {dialog, show};
+}
+
 function traceRequestEvidence(paths, event, limited) {
   const section = cell('details', '', 'evidence');
+  const rawTrace = rawTraceDialog();
   section.append(cell('summary', `查看数据库请求路径（${paths.length}）`));
+  section.append(rawTrace.dialog);
   const parentStates = { complete: '父 Span 齐全', database_root: '数据库调用是当前根节点', missing_parent: '上游父 Span 未取得', cycle: '父子关系出现循环', depth_limit: '达到路径深度上限', time_conflict: '父子 Span 时间冲突' };
   const backendStates = { matched: '等待 PID 匹配', mismatch: '调用 PID 与所见等待 PID 不符', no_lock_evidence: '调用窗内无可核对的锁样本', pid_unreported: '应用未上报后端 PID', time_unreliable: '数据库 Span 时间异常' };
   const poolerStates = { mapped_endpoint: '命中配置的 PgBouncer 入口', pool_sample_observed: '命中 PgBouncer 入口且调用窗内有连接池采样', time_unreliable: '代理采样的时间关联待核对' };
   for (const path of paths) {
     const card = cell('details', '', 'evidence');
-    const services = path.steps.filter(step => step.kind !== 'postgresql_client').map(step => step.service)
+    const database = traceDatabaseKinds[path.databaseKind] || 'PostgreSQL';
+    const services = path.steps.filter(step => !traceDatabaseKinds[step.kind]).map(traceServiceLabel)
       .filter((service, index, values) => index === 0 || service !== values[index - 1]);
-    card.append(cell('summary', [...services, ...(path.route === 'pgbouncer' ? ['PgBouncer'] : []), 'PostgreSQL'].join(' → ')));
+    card.append(cell('summary', [...services, ...(path.route === 'pgbouncer' ? ['PgBouncer'] : []), database].join(' → ')));
     const status = [parentStates[path.parentState], path.clockAnomaly ? '路径包含时间异常' : '', poolerStates[path.poolerState], backendStates[path.backendState]].filter(Boolean);
     card.append(cell('p', status.join(' · ')));
     const metrics = [path.backendPid ? `上报后端 PID ${path.backendPid}` : '', path.blockerPid ? `阻塞 PID ${path.blockerPid}` : ''];
     if (metrics.some(Boolean)) card.append(cell('small', metrics.filter(Boolean).join(' · ')));
-    const table = importTable(['服务 / 调用', 'Span ID', '父 Span ID', '开始时间', '耗时 ms', '采样声明', '时间检查'], path.steps.map(step => [
-      step.kind === 'postgresql_client' ? `${step.service} · PostgreSQL` : step.service, step.spanId, step.parentSpanId || '—', formatTime(step.startedAt), String(step.durationMs),
+    const table = importTable(['服务 / 版本', '传输', 'Span ID', '父 Span ID', '开始时间', '耗时 ms', '采样声明', '时间检查'], path.steps.map(step => [
+      traceServiceLabel(step), traceTransportLabel(step), step.spanId, step.parentSpanId || '—', formatTime(step.startedAt), String(step.durationMs),
       step.samplingProbability == null ? '未声明' : `${Number((step.samplingProbability * 100).toPrecision(4))}%`,
       { unreliable: '时间异常', unavailable: '接收时间缺失', observed: '接收时间可核对' }[step.clock]
     ]));
     table.setAttribute('aria-label', '多服务请求证据');
     const wrap = cell('div', '', 'monitor-table'); wrap.append(table); card.append(wrap);
     const refs = cell('div', '', 'actions');
-    for (const [label, endpoint, id] of [['原始请求 Trace', 'traces', path.traceId], ['后端会话证据', 'samples', path.backendSampleId], ['连接池采样', 'samples', path.poolerSampleId]]) {
+    const traceButton = cell('button', '原始请求 Trace', 'ghost');
+    traceButton.type = 'button';
+    traceButton.addEventListener('click', () => void rawTrace.show(event.assetId, path.traceId));
+    refs.append(traceButton);
+    for (const [label, id] of [['后端会话证据', path.backendSampleId], ['连接池采样', path.poolerSampleId]]) {
       if (!id) continue;
       const link = cell('a', label, 'monitor-link');
-      if (endpoint === 'samples') link.href = '#sample?' + new URLSearchParams({asset: event.assetId, sample: id, return: 'incidents?' + investigationParams(event.id)});
-      else {
-        link.href = `/api/assets/${event.assetId}/${endpoint}/${id}`;
-        link.target = '_blank'; link.rel = 'noopener noreferrer';
-      }
+      link.href = '#sample?' + new URLSearchParams({asset: event.assetId, sample: id, return: 'incidents?' + investigationParams(event.id)});
       refs.append(link);
     }
-    card.append(refs, requestInfrastructurePanel(path.infrastructure, event)); section.append(card);
+    card.append(refs);
+    if (database === 'PostgreSQL') card.append(requestInfrastructurePanel(path.infrastructure, event));
+    section.append(card);
   }
   if (limited) section.append(cell('small', '此处显示优先核对的 12 条路径。'));
   return section;
@@ -5884,26 +5922,8 @@ function incidentDependencyPanel(data, event) {
   panel.append(cell('h4', '跨数据库调用与基础设施证据'));
   const labels = {postgres:'PostgreSQL',mysql:'MySQL',mariadb:'MariaDB',greatsql:'GreatSQL',dm8:'达梦 DM8',kingbase:'金仓 V9',opengauss:'openGauss',redis:'Redis',etcd:'etcd'};
   const millis = value => Number.isFinite(value) ? `${value.toFixed(2)} ms` : '未采集';
-  const modal = cell('dialog', '', 'log-dialog log-raw');
-  const content = cell('div', '');
-  const close = cell('button', '返回当前事件', 'ghost');
-  close.type = 'button';
-  close.addEventListener('click', () => modal.close());
-  modal.append(cell('h3', '原始 Trace'), content, close);
-  panel.append(modal);
-  async function showTrace(call) {
-    content.replaceChildren(cell('p', '正在读取 Trace…'));
-    if (!modal.open) modal.showModal();
-    try {
-      const result = await api(`/api/assets/${call.assetId}/traces/${call.traceId}`);
-      if (!modal.open) return;
-      content.replaceChildren(cell('p', call.traceId, 'hint'), importTable(['服务','Span','父 Span','开始时间','耗时','状态'],
-        result.spans.map(span => [span.service, span.spanId, span.parentSpanId || '根 Span', formatTime(span.start),
-          millis(Date.parse(span.end) - Date.parse(span.start)), span.status === 'error' ? '错误' : '正常'])));
-    } catch (error) {
-      if (modal.open) content.replaceChildren(cell('p', error.message, 'warning'));
-    }
-  }
+  const rawTrace = rawTraceDialog();
+  panel.append(rawTrace.dialog);
   if (data.calls?.length) {
     const filters = cell('div', '', 'incident-dependency-filters');
     const results = cell('div', '', 'incident-dependency-results');
@@ -5943,7 +5963,7 @@ function incidentDependencyPanel(data, event) {
             cell('p', `已匹配调用端点 · ${millis(call.durationMs)} · ${call.status === 'error' ? '调用异常' : '调用完成'}`));
           const actions = cell('div', '', 'log-actions');
           const trace = cell('button', '查看 Trace', 'ghost small-button');
-          trace.type = 'button'; trace.addEventListener('click', () => void showTrace(call));
+          trace.type = 'button'; trace.addEventListener('click', () => void rawTrace.show(call.assetId, call.traceId));
           actions.append(trace);
           if (call.sample) {
             const {linux, devices, containers, podUid, pvcs, fingerprint, evictions, hitPercent} = call.sample;
@@ -6253,6 +6273,8 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
         ? `应用声明采样概率：${rate(declared.minProbability)}${declared.minProbability === declared.maxProbability ? '' : `–${rate(declared.maxProbability)}`}（${declared.declaredSpans}/${coverage.spans} 条 Span）；实际请求与 Trace 覆盖率未知。`
         : '应用未声明采样概率；实际请求与 Trace 覆盖率未知。'));
       const timing = coverage.clock;
+      if (declared?.unknownSpans > 0) diagnosis.append(cell('small', `未声明采样概率的 Span ${declared.unknownSpans} 条。`));
+      if (timing?.delayedSpans > 0) diagnosis.append(cell('small', `${timing.delayedSpans} 条 Span 在应用记录结束超过 2 分钟后收到。`));
       diagnosis.append(cell('small', timing?.futureTimestampSpans > 0
         ? `${timing.futureTimestampSpans} 条 Span 结束时间晚于 DbSphere 接收超过 1 秒，最大表观超前 ${timing.maxApparentLeadMs} ms；这些 Span 不用于跨层时间关联，实际时钟偏移仍未知。`
         : `接收时间可核对 ${timing?.timedSpans ?? 0}/${coverage.spans} 条 Span；未发现结束时间晚于接收超过 1 秒，实际时钟偏移仍未知。`));

@@ -44,8 +44,6 @@ type Span struct {
 	ServiceVersion  string
 	Transport       string
 	MessageSystem   string
-	SamplingSource  string
-	ClockSkewMs     *int64
 	Endpoint        string
 	Kind            string
 	Start           time.Time
@@ -194,18 +192,7 @@ func Decode(body []byte, assets []Asset, now time.Time) (Result, error) {
 	for _, resource := range envelope.ResourceSpans {
 		resourceAttrs := attributes(resource.Resource.Attributes)
 		service := resourceAttrs["service.name"]
-		serviceVersion := resourceAttrs["service.version"]
-		if len(serviceVersion) > 128 {
-			serviceVersion = ""
-		}
-		transport := resourceAttrs["dbsphere.trace.transport"]
-		if len(transport) > 32 || !validTraceToken(transport) {
-			transport = ""
-		}
-		messageSystem := resourceAttrs["messaging.system"]
-		if len(messageSystem) > 64 || !validTraceToken(messageSystem) {
-			messageSystem = ""
-		}
+		serviceVersion := boundedTraceToken(resourceAttrs["service.version"], 128)
 		probability := declaredSamplingProbability(resourceAttrs["dbsphere.trace.sampling_probability"])
 		appNamespace, appPod, appUID := resourceAttrs["k8s.namespace.name"],
 			resourceAttrs["k8s.pod.name"], resourceAttrs["k8s.pod.uid"]
@@ -235,15 +222,15 @@ func Decode(body []byte, assets []Asset, now time.Time) (Result, error) {
 					continue
 				}
 				attrs := attributes(raw.Attributes)
-				kind, engine, defaultPort := databaseClient(attrs["db.system.name"])
+				kind, engine, defaultPort := databaseClient(firstTraceAttribute(attrs, "db.system.name", "db.system"))
 				isDB := kind != "" && (rawText(raw.Kind) == "3" || rawText(raw.Kind) == "SPAN_KIND_CLIENT")
 				item := parsedSpan{Span: Span{TraceID: strings.ToLower(raw.TraceID),
 					SpanID: strings.ToLower(raw.SpanID), ParentSpanID: strings.ToLower(raw.ParentSpanID),
-					Service: service, ServiceVersion: serviceVersion, Transport: transport,
-					MessageSystem: messageSystem, SamplingSource: samplingSource(probability),
+					Service: service, ServiceVersion: serviceVersion,
+					Transport: spanTransport(attrs, isDB),
+					MessageSystem: boundedTraceToken(attrs["messaging.system"], 64),
 					Kind: "service", Start: start, End: end, Status: "ok",
 					SamplingProbability: probability, ReceivedAt: now.UTC()}}
-				item.ClockSkewMs = traceClockSkew(start, end, now)
 				if code := rawText(raw.Status.Code); code == "2" || code == "STATUS_CODE_ERROR" {
 					item.Status = "error"
 				}

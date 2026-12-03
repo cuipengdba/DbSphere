@@ -56,6 +56,47 @@ func TestDecodeConnectionStagesRequireUniqueDatabaseAndDropSessionIdentity(t *te
 	}
 }
 
+func TestDecodeTraceTransportAndVersionWithMappedDatabase(t *testing.T) {
+	now := time.Now().UTC()
+	payload := fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[
+		{"key":"service.name","value":{"stringValue":"orders"}},
+		{"key":"service.version","value":{"stringValue":"1.2.3"}}
+	]},"scopeSpans":[{"spans":[
+		{"traceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","spanId":"1111111111111111","kind":2,
+		 "startTimeUnixNano":%[1]d,"endTimeUnixNano":%[2]d,"attributes":[
+		 {"key":"http.request.method","value":{"stringValue":"GET"}},
+		 {"key":"url.full","value":{"stringValue":"https://private.example/orders"}}]},
+		{"traceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","spanId":"2222222222222222","parentSpanId":"1111111111111111","kind":3,
+		 "startTimeUnixNano":%[1]d,"endTimeUnixNano":%[2]d,"attributes":[
+		 {"key":"rpc.system.name","value":{"stringValue":"grpc"}}]},
+		{"traceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","spanId":"3333333333333333","parentSpanId":"2222222222222222","kind":5,
+		 "startTimeUnixNano":%[1]d,"endTimeUnixNano":%[2]d,"attributes":[
+		 {"key":"messaging.system","value":{"stringValue":"kafka"}},
+		 {"key":"messaging.destination.name","value":{"stringValue":"private-orders-topic"}}]},
+		{"traceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","spanId":"4444444444444444","parentSpanId":"3333333333333333","kind":3,
+		 "startTimeUnixNano":%[1]d,"endTimeUnixNano":%[2]d,"attributes":[
+		 {"key":"db.system","value":{"stringValue":"postgresql"}},
+		 {"key":"server.address","value":{"stringValue":"pg"}},
+		 {"key":"db.namespace","value":{"stringValue":"orders"}}]}]}]}]}`, now.Add(-time.Second).UnixNano(), now.UnixNano())
+	result, err := Decode([]byte(payload), []Asset{{ID: "orders", Host: "pg", Port: 5432, Database: "orders"}}, now)
+	if err != nil || len(result.Spans) != 4 || result.Rejected != 0 {
+		t.Fatalf("transport chain: %+v %v", result, err)
+	}
+	expected := []string{"http", "grpc", "messaging", "database"}
+	for index, span := range result.Spans {
+		if span.Transport != expected[index] || span.ServiceVersion != "1.2.3" || span.AssetID != "orders" {
+			t.Fatalf("wrong span classification: %+v", span)
+		}
+	}
+	if result.Spans[2].MessageSystem != "kafka" {
+		t.Fatalf("missing messaging system: %+v", result.Spans[2])
+	}
+	encoded, err := json.Marshal(result.Spans)
+	if err != nil || strings.Contains(string(encoded), "private") {
+		t.Fatalf("sensitive attributes escaped decoding: %s %v", encoded, err)
+	}
+}
+
 func TestDecodeMapsDatabaseSpansWithoutCrossAssetLeak(t *testing.T) {
 	now := time.Now().UTC()
 	start := now.Add(-time.Second).UnixNano()

@@ -7,7 +7,6 @@ import (
 	"math"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -101,26 +100,18 @@ func insertTraceSpan(ctx context.Context, tx pgx.Tx, span trace.Span) (int, erro
 		return 0, err
 	}
 	result, err := tx.Exec(ctx, `INSERT INTO trace_spans
-	(asset_id,trace_id,span_id,parent_span_id,service,service_version,transport,message_system,sampling_source,clock_skew_ms,
+		(asset_id,trace_id,span_id,parent_span_id,service,service_version,transport,message_system,
 		 kind,started_at,ended_at,status,backend_pid,query_id,route,app_pod_reported,received_at,sampling_probability,endpoint_name)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,nullif($21,''))
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,nullif($19,''))
 		ON CONFLICT(asset_id,trace_id,span_id) DO NOTHING`, span.AssetID,
-		span.TraceID, span.SpanID, parent, span.Service, nullableTraceText(span.ServiceVersion),
-		nullableTraceText(strings.ToLower(strings.TrimSpace(span.Transport))), nullableTraceText(span.MessageSystem),
-		nullableTraceText(span.SamplingSource), span.ClockSkewMs, span.Kind, span.Start, span.End,
+		span.TraceID, span.SpanID, parent, span.Service, nullable(span.ServiceVersion),
+		nullable(span.Transport), nullable(span.MessageSystem), span.Kind, span.Start, span.End,
 		span.Status, optionalBackendPID(span.BackendPID), queryID, route, appPod,
 		traceReceivedAt(span), probability, span.Endpoint)
 	if err != nil {
 		return 0, fmt.Errorf("save OTLP span: %w", err)
 	}
 	return int(result.RowsAffected()), nil
-}
-
-func nullableTraceText(value string) any {
-	if value == "" {
-		return nil
-	}
-	return value
 }
 
 func traceReceivedAt(span trace.Span) time.Time {
@@ -320,10 +311,12 @@ func (s *Postgres) saveTraceBatch(ctx context.Context, spans, candidates []trace
 			return 0, 0, err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO trace_pending_spans
-			(trace_id,span_id,parent_span_id,service,started_at,ended_at,status,ingress_at,sampling_probability)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(trace_id,span_id) DO NOTHING`,
+			(trace_id,span_id,parent_span_id,service,started_at,ended_at,status,ingress_at,sampling_probability,
+			service_version,transport,message_system)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(trace_id,span_id) DO NOTHING`,
 			candidate.TraceID, candidate.SpanID, parent, candidate.Service,
-			candidate.Start, candidate.End, candidate.Status, traceReceivedAt(candidate), probability); err != nil {
+			candidate.Start, candidate.End, candidate.Status, traceReceivedAt(candidate), probability,
+			nullable(candidate.ServiceVersion), nullable(candidate.Transport), nullable(candidate.MessageSystem)); err != nil {
 			return 0, 0, fmt.Errorf("buffer unmapped OTLP service span: %w", err)
 		}
 	}
@@ -334,11 +327,11 @@ func (s *Postgres) saveTraceBatch(ctx context.Context, spans, candidates []trace
 		var span trace.Span
 		var parent *string
 		err := tx.QueryRow(ctx, `SELECT parent_span_id,service,started_at,ended_at,status,
-			coalesce(ingress_at,received_at),sampling_probability
+			coalesce(ingress_at,received_at),sampling_probability,coalesce(service_version,''),coalesce(transport,''),coalesce(message_system,'')
 			FROM trace_pending_spans WHERE trace_id=$1 AND span_id=$2
 			AND received_at >= now()-interval '10 minutes'`, traceID, spanID).
 			Scan(&parent, &span.Service, &span.Start, &span.End, &span.Status,
-				&span.ReceivedAt, &span.SamplingProbability)
+				&span.ReceivedAt, &span.SamplingProbability, &span.ServiceVersion, &span.Transport, &span.MessageSystem)
 		if err == pgx.ErrNoRows {
 			return trace.Span{}, false, nil
 		}
@@ -482,7 +475,7 @@ func (s *Postgres) saveTraceBatch(ctx context.Context, spans, candidates []trace
 
 func (s *Postgres) recentPendingTraceSpans(ctx context.Context, traceID string) ([]trace.Span, error) {
 	rows, err := s.pool.Query(ctx, `SELECT span_id,parent_span_id,service,started_at,ended_at,status,
-		coalesce(ingress_at,received_at),sampling_probability
+		coalesce(ingress_at,received_at),sampling_probability,coalesce(service_version,''),coalesce(transport,''),coalesce(message_system,'')
 		FROM trace_pending_spans WHERE trace_id=$1 AND received_at >= now()-interval '10 minutes'
 		ORDER BY received_at DESC LIMIT 256`, traceID)
 	if err != nil {
@@ -494,7 +487,7 @@ func (s *Postgres) recentPendingTraceSpans(ctx context.Context, traceID string) 
 		span := trace.Span{TraceID: traceID, Kind: "service"}
 		var parent *string
 		if err := rows.Scan(&span.SpanID, &parent, &span.Service, &span.Start, &span.End,
-			&span.Status, &span.ReceivedAt, &span.SamplingProbability); err != nil {
+			&span.Status, &span.ReceivedAt, &span.SamplingProbability, &span.ServiceVersion, &span.Transport, &span.MessageSystem); err != nil {
 			return nil, err
 		}
 		if parent != nil {

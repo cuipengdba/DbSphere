@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sort"
 	"time"
+
+	"github.com/cuipengdba/dbsphere/internal/trace"
 )
 
 const traceRequestPathLimit = 12
@@ -13,6 +15,9 @@ type requestSpanObservation struct {
 	observedTraceSpan
 	Route         string
 	Endpoint      string
+	ServiceVersion string
+	Transport      string
+	MessageSystem  string
 	Sampling      *float64
 	ReceivedAt    *time.Time
 	TimingAnomaly bool
@@ -22,6 +27,9 @@ type requestSpanObservation struct {
 
 type requestPathStep struct {
 	Service  string    `json:"service"`
+	ServiceVersion string `json:"serviceVersion,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	MessageSystem string `json:"messageSystem,omitempty"`
 	SpanID   string    `json:"spanId"`
 	ParentID string    `json:"parentSpanId,omitempty"`
 	Status   string    `json:"status"`
@@ -35,6 +43,7 @@ type requestPathStep struct {
 type requestPathEvidence struct {
 	TraceID        string                `json:"traceId"`
 	DatabaseSpanID string                `json:"databaseSpanId"`
+	DatabaseKind   string                `json:"databaseKind"`
 	Steps          []requestPathStep     `json:"steps"`
 	ParentState    string                `json:"parentState"`
 	MissingParent  string                `json:"missingParentSpanId,omitempty"`
@@ -63,14 +72,19 @@ func traceRequestPaths(spans []requestSpanObservation, samples map[string]sample
 	})
 	paths := []requestPathEvidence{}
 	for _, span := range spans {
-		if span.Kind != "postgresql_client" {
+		if !trace.IsDatabaseTargetSpan(span.Kind) {
+			continue
+		}
+		if phase, _ := trace.ConnectionStage(span.Kind); phase != "" {
 			continue
 		}
 		path := requestPathEvidence{TraceID: span.TraceID, DatabaseSpanID: span.SpanID, ParentState: "complete",
-			BackendPID: span.BackendPID, Route: span.Route}
+			DatabaseKind: span.Kind, BackendPID: span.BackendPID, Route: span.Route}
 		path.followParents(span, indexed)
-		path.attachBackend(span, ordered)
-		path.Infrastructure = collectRequestInfrastructure(span, ordered)
+		if span.Kind == "postgresql_client" {
+			path.attachBackend(span, ordered)
+			path.Infrastructure = collectRequestInfrastructure(span, ordered)
+		}
 		paths = append(paths, path)
 	}
 	// Prefer links with database-side evidence while preserving order for equal states.
@@ -102,6 +116,7 @@ func (p *requestPathEvidence) followParents(span requestSpanObservation, indexed
 			clock = "unavailable"
 		}
 		p.Steps = append(p.Steps, requestPathStep{Service: span.Service, SpanID: span.SpanID, ParentID: span.ParentSpanID, Kind: span.Kind, Status: span.Status,
+			ServiceVersion: span.ServiceVersion, Transport: span.Transport, MessageSystem: span.MessageSystem,
 			At: span.Start, Duration: span.End.Sub(span.Start).Milliseconds(), Sampling: span.Sampling, Clock: clock})
 		if span.ParentSpanID == "" {
 			if len(p.Steps) == 1 {
