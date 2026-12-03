@@ -119,14 +119,26 @@ func (s *Postgres) checkMySQL(ctx context.Context, id string, target collector.T
 			case !entryKnown || route.MatchDirect && !directKnown:
 				status = "backend_unknown"
 			}
+			if target.Runtime == assets.RuntimeGreatSQL && status == "ok" {
+				switch {
+				case entry.GroupID == "" || direct.GroupID == "" || entry.GroupRole == "" || entry.GroupState == "":
+					status = "backend_unknown"
+				case entry.GroupID != direct.GroupID || entry.GroupRole != "PRIMARY" || entry.GroupState != "ONLINE":
+					status = "misrouted"
+				}
+			}
 		}
 		metrics["routing"] = map[string]any{"kind": route.Kind, "entry": route.Entry, "status": status,
 			"expectedRole": route.ExpectedRole, "matchDirect": route.MatchDirect, "probe": entry}
+		if target.Runtime == assets.RuntimeGreatSQL {
+			object(metrics["routing"])["expectedGroupId"] = direct.GroupID
+		}
 	}
 	return s.recordCheckWithLease(ctx, id, metrics, group, reason, time.Now().UTC(), lease, interval)
 }
 
-func recordMySQLReplicationEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID string, metrics map[string]any, now time.Time) error {
+func recordMySQLReplicationEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID string, metrics map[string]any,
+	previousJSON []byte, previousAt, now time.Time) error {
 	details, ok := metrics["mysql"].(collector.MySQLMetrics)
 	report, haveReport := metrics["adapter"].(collectoradapter.Report)
 	if !ok || !haveReport || len(details.Replication) == 0 {
@@ -146,19 +158,41 @@ func recordMySQLReplicationEvent(ctx context.Context, tx pgx.Tx, assetID, sample
 	}
 	abnormal := make([]collector.MySQLReplicationChannel, 0)
 	allHealthy := !details.ReplicationTruncated
+	var previous struct {
+		Snapshot collector.MySQLMetrics `json:"mysql"`
+	}
+	if age := now.Sub(previousAt); age >= 30*time.Second && age <= 10*time.Minute {
+		_ = json.Unmarshal(previousJSON, &previous)
+	}
+	pendingBefore := map[string]string{}
+	if previous.Snapshot.ServerUUID == details.ServerUUID && !previous.Snapshot.ReplicationTruncated {
+		for _, channel := range previous.Snapshot.Replication {
+			if channel.SourceUUID != "" && channel.ReceivedApplied != nil && !*channel.ReceivedApplied {
+				pendingBefore[channel.Name] = channel.SourceUUID
+			}
+		}
+	}
 	for _, channel := range details.Replication {
 		workerError := false
 		for _, worker := range channel.Workers {
 			workerError = workerError || (worker.LastError != 0 && worker.State == "OFF")
 		}
 		pending := channel.ReceivedApplied != nil && !*channel.ReceivedApplied
-		if channel.Receiver != "ON" || (channel.Applier != "ON" && channel.Applier != "UNKNOWN") || workerError {
+		sustained := pending && channel.SourceUUID != "" && pendingBefore[channel.Name] == channel.SourceUUID
+		if channel.Receiver != "ON" || (channel.Applier != "ON" && channel.Applier != "UNKNOWN") || workerError || sustained {
 			abnormal = append(abnormal, channel)
 		}
-		allHealthy = allHealthy && channel.Receiver == "ON" && channel.Applier == "ON" && !workerError && !pending
+		allHealthy = allHealthy && channel.Receiver == "ON" && channel.Applier == "ON" && !workerError && !pending &&
+			(details.GTIDMode != "ON" || channel.ReceivedApplied != nil)
 	}
 	if len(abnormal) == 0 && (!allHealthy || !workObserved) {
 		return nil
+	}
+	if len(abnormal) == 0 {
+		same, err := matchingMySQLRecoveryChannels(ctx, tx, assetID, mysqlReplicaGroup, details)
+		if err != nil || !same {
+			return err
+		}
 	}
 	return recordEngineObservationEvent(ctx, tx, assetID, sampleID, now, mysqlReplicaGroup, "MySQL 复制通道异常", source,
 		len(abnormal) > 0, map[string]any{"channels": abnormal, "serverUuid": details.ServerUUID},
@@ -189,9 +223,51 @@ func recordMariaDBReplicationEvent(ctx context.Context, tx pgx.Tx, assetID, samp
 	if len(abnormal) == 0 && !allHealthy {
 		return nil
 	}
+	if len(abnormal) == 0 {
+		same, err := matchingMySQLRecoveryChannels(ctx, tx, assetID, mariaDBReplicaGroup, details)
+		if err != nil || !same {
+			return err
+		}
+	}
 	return recordEngineObservationEvent(ctx, tx, assetID, sampleID, now, mariaDBReplicaGroup, "MariaDB 复制中断或落后", source,
-		len(abnormal) > 0, map[string]any{"channels": abnormal, "affectedChannels": len(abnormal), "replicaLagSeconds": maxLag},
-		map[string]any{"channels": details.Replication, "affectedChannels": 0})
+		len(abnormal) > 0, map[string]any{"channels": abnormal, "affectedChannels": len(abnormal), "replicaLagSeconds": maxLag, "serverId": details.ServerID},
+		map[string]any{"channels": details.Replication, "affectedChannels": 0, "serverId": details.ServerID})
+}
+
+func matchingMySQLRecoveryChannels(ctx context.Context, tx pgx.Tx, assetID, group string, details collector.MySQLMetrics) (bool, error) {
+	var raw []byte
+	err := tx.QueryRow(ctx, `SELECT e.payload_json FROM open_event_groups o JOIN evidence e ON e.event_id=o.event_id
+		WHERE o.asset_id=$1 AND o.event_group=$2 AND e.kind=$2 ORDER BY e.observed_at,e.id LIMIT 1`, assetID, group).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var original struct {
+		ServerUUID string                              `json:"serverUuid"`
+		ServerID   uint32                              `json:"serverId"`
+		Channels   []collector.MySQLReplicationChannel `json:"channels"`
+	}
+	if err := json.Unmarshal(raw, &original); err != nil {
+		return false, err
+	}
+	if len(original.Channels) == 0 || original.ServerUUID != "" && original.ServerUUID != details.ServerUUID ||
+		original.ServerID != 0 && original.ServerID != details.ServerID {
+		return false, nil
+	}
+	current := make(map[string]collector.MySQLReplicationChannel, len(details.Replication))
+	for _, channel := range details.Replication {
+		current[channel.Name] = channel
+	}
+	for _, channel := range original.Channels {
+		match, ok := current[channel.Name]
+		if !ok || channel.SourceUUID != "" && channel.SourceUUID != match.SourceUUID ||
+			channel.SourceID != "" && channel.SourceID != "0" && channel.SourceID != match.SourceID {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func observedMySQLSignal(metrics map[string]any, key string) string {
@@ -261,7 +337,9 @@ func recordNativeEntryEvent(ctx context.Context, tx pgx.Tx, assetID, sampleID, e
 		var same bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM open_event_groups o JOIN evidence ev ON ev.event_id=o.event_id
 			WHERE o.asset_id=$1 AND o.event_group=$2 AND ev.kind=$2 AND ev.payload_json->'route'->>'entry'=$3
-			AND ev.payload_json->'route'->>'matchDirect'=$4)`, assetID, group, route["entry"], fmt.Sprint(route["matchDirect"])).Scan(&same); err != nil || !same {
+		AND ev.payload_json->'route'->>'matchDirect'=$4
+		AND coalesce(ev.payload_json->'route'->>'expectedGroupId','')=$5)`, assetID, group, route["entry"],
+			fmt.Sprint(route["matchDirect"]), stringValue(route["expectedGroupId"])).Scan(&same); err != nil || !same {
 			return err
 		}
 	}

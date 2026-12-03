@@ -73,6 +73,8 @@ Linux x86_64 的 PostgreSQL 兼容模式，验收介质 `V009R001C010B0004`。�
 | MariaDB Community Server 11.4 LTS | v4.10.0 | 只读采集实例标识、连接、InnoDB、SQL 指纹、复制线程状态及延迟。 | MariaDB 11.4.14 Linux x86_64，主库与异步副本。覆盖首采、权限收回和原资产复检、应用线程暂停和追平。 |
 | MariaDB 11.4 写入口 | v4.18.0 | 通过只读连接核对入口 `server_id` 与全局只读状态。 | Linux x86_64 两节点异步复制，写入口由隔离 TCP 转发器提供。 [接入与演练](HA_ENTRY.md#mariadb-114) |
 | GreatSQL 8.0 社区版 | v4.10.0 | 只读采集实例标识、连接、InnoDB、SQL 指纹和 MGR 成员状态。 | GreatSQL 8.0.32-27 Linux x86_64，三节点单主 MGR。覆盖主从角色识别、成员退出和重新入组。 |
+| GreatSQL MGR 写入口 | v5.3.0 | 核对组标识、在线主角色、实际后端以及同入口恢复证据。 | 验收结果见 v5.3.0 正式发行说明。 |
+| MySQL 家族 GTID 与半同步 | v5.3.0 | MySQL 8.4 和 GreatSQL 8.0 观测已接收 GTID 的应用状态。MariaDB 11.4 观测通道 GTID 模式和额外复制延迟。各引擎可核对半同步配置和运行信号。 | 验收结果见 v5.3.0 正式发行说明。 |
 
 [接入权限与指标口径](MYSQL_FAMILY.md)
 

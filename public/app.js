@@ -874,7 +874,7 @@ async function showHAHistory(params) {
     const changes = {gap: '采样缺口', role: '直连角色变化', node: '直连节点变化', control: '控制面变化', timeline: '时间线变化',
       replay: '复制状态变化', route: '入口探测变化', entry_configuration: '入口配置变化', read_route: '备库入口变化',
       read_entry_configuration: '备库入口配置变化', synchronous_peers: '同步副本变化',
-      synchronous_policy: '同步策略变化', pooler: '连接池状态变化'};
+      synchronous_policy: '同步策略变化', pooler: '连接池状态变化', semisync: '半同步状态变化', group_role: 'MGR 成员角色变化'};
     content.replaceChildren(cell('h2', metadata.name), cell('p', `${formatTime(history.from)} 至 ${formatTime(history.to)}`, 'hint'),
       cell('p', '入口落点来自只读连接。追平状态以对应的 WAL、GTID 或厂商位点为范围。事件链接仅引用该事件保存的采样。', 'hint'));
     if (history.impact) {
@@ -898,7 +898,8 @@ async function showHAHistory(params) {
         link.href = '#incidents?' + new URLSearchParams({event: item.id, return: 'ha-history?' + params});
         evidence.append(cell('br'), link);
       }
-      const control = [point.controller, point.control, roles[point.controlRole], point.conflict && '与直连角色冲突'].filter(Boolean).join(' · ');
+      const control = [point.controller, point.groupId, point.control, point.groupRole, roles[point.controlRole],
+        point.conflict && '与直连角色冲突'].filter(Boolean).join(' · ');
       const route = [point.entry, routingStatus[point.entryStatus] || point.entryStatus, point.backend,
         point.backendId, roles[point.entryRole]].filter(Boolean).join(' · ');
       const read = [point.readEntry, point.readService && `Service ${point.readService}`,
@@ -913,7 +914,8 @@ async function showHAHistory(params) {
       const copying = [replay[point.replayState] || '缺采', scope[point.replayScope], point.timeline, point.position,
         Number.isFinite(point.replayGap) ? `${point.replayGap} ${point.replayUnit}` : '',
         Number.isInteger(point.syncPeers) ? `同步流复制副本 ${point.syncPeers}` : point.syncPolicy !== undefined ? '同步副本缺采' : '',
-        point.syncPolicy !== undefined ? `同步策略 ${point.syncPolicy || '未启用'}` : ''].filter(Boolean).join(' · ');
+        point.syncPolicy !== undefined ? `同步策略 ${point.syncPolicy || '未启用'}` : '',
+        point.gtidMode && `GTID ${point.gtidMode}`, point.semiSync && mysqlSemiSyncSummary(point.semiSync)].filter(Boolean).join(' · ');
       return [[formatTime(point.at), ...point.changes.map(change => changes[change])].join(' · '),
         [roles[point.role] || '角色缺采', point.node].filter(Boolean).join(' · '), control || '未采集', routes, copying, evidence];
     })));
@@ -2204,9 +2206,9 @@ function appendSiteCollection(detail, asset) {
   detail.append(summary);
 }
 
-const nativeEntryKinds = {mysql: 'mysql_entry', mariadb: 'mariadb_entry', sqlserver: 'sqlserver_listener'};
+const nativeEntryKinds = {mysql: 'mysql_entry', mariadb: 'mariadb_entry', greatsql: 'greatsql_entry', sqlserver: 'sqlserver_listener'};
 const routingKinds = {pgbouncer: 'PgBouncer', haproxy: 'HAProxy', k8s_service: 'Kubernetes Service',
-  mysql_entry: 'MySQL 写入口', mariadb_entry: 'MariaDB 写入口', sqlserver_listener: 'SQL Server 可用性组监听器'};
+  mysql_entry: 'MySQL 写入口', mariadb_entry: 'MariaDB 写入口', greatsql_entry: 'GreatSQL MGR 写入口', sqlserver_listener: 'SQL Server 可用性组监听器'};
 const routingRoles = {primary: '主库', standby: '备库', writable: '可写角色', read_only: '只读角色'};
 const routingStatus = {
   ok: '入口可用', misrouted: '入口转发错位', pool_exhausted: '连接池占满，客户端排队',
@@ -2225,7 +2227,8 @@ function routingOverview(assetId, route, sampleId) {
   const renderedRole = role => routingRoles[role] ?? '未知';
   const probe = route.probe ?? {};
   body.append(cell('p', [`入口后端 ${probe.backend || '未识别'}`, renderedRole(probe.role), probe.serverUuid, probe.serverId && `server_id ${probe.serverId}`,
-    probe.database && `库 ${probe.database}`, probe.durationMs != null && `${probe.durationMs} ms`].filter(Boolean).join(' · ')));
+    probe.database && `库 ${probe.database}`, probe.groupId, probe.groupState, probe.groupRole,
+    probe.durationMs != null && `${probe.durationMs} ms`].filter(Boolean).join(' · ')));
   if (route.readEntry) {
     const read = route.readProbe || {};
     body.append(cell('p', `备库入口 ${route.readEntry} · ${routingStatus[route.readStatus] || route.readStatus} · ${read.backend || '后端待核对'} · ${renderedRole(read.role)}`,
@@ -2920,9 +2923,13 @@ function renderMySQLAsset(detail, asset, samples) {
     ])));
   } else detail.append(cell('p', available('sqlPerformance') ? '指定数据库暂无指纹数据。' : '本次 SQL 指纹信号不可用。', 'empty'));
   detail.append(cell('h3', '复制通道'));
+  if (data.gtidMode) detail.append(cell('p', `GTID 模式 ${data.gtidMode}`, 'hint'));
+  if (data.semiSync) detail.append(cell('p', mysqlSemiSyncSummary(data.semiSync), 'hint'));
   if (available('replication') && data.replication?.length) {
-    detail.append(table(['通道', '源实例标识', '接收线程', '应用线程', '最近 I/O 错误码', '落后秒数', '延迟等待秒'], data.replication.map(row => [
-      row.name || '默认', row.sourceUuid || row.sourceId || '未采集', row.receiver, row.applier, value(row.lastIoError), value(row.lagSeconds), value(row.remainingDelaySeconds)
+    detail.append(table(['通道', '源实例标识', '接收线程', '应用线程', 'GTID', '最近 I/O 错误码', '落后秒数', '延迟等待秒'], data.replication.map(row => [
+      row.name || '默认', row.sourceUuid || row.sourceId || '未采集', row.receiver, row.applier,
+      row.gtidMode || (row.receivedApplied === true ? '已应用收到的 GTID' : row.receivedApplied === false ? '待应用' : '缺采'),
+      value(row.lastIoError), value(row.lagSeconds), value(row.remainingDelaySeconds)
     ])));
     const workerRows = data.replication.flatMap(channel => (channel.workers || []).map(row => [channel.name || '默认',
       row.id,row.state,row.applying ? '应用中' : '—',value(row.lastApplyMs),value(row.lastError)]));
@@ -2942,6 +2949,16 @@ function renderMySQLAsset(detail, asset, samples) {
     link.href='#incidents?'+new URLSearchParams({event:replicaEvent.id});
     detail.append(link);
   }
+}
+
+function mysqlSemiSyncSummary(state) {
+  if (state.status === 'not_configured') return '半同步组件未启用';
+  if (state.status !== 'ok') return '半同步状态缺采';
+  const flag = value => value === true ? '启用' : value === false ? '未运行' : '缺采';
+  const source = state.sourceEnabled === true && state.sourceActive === false ? '已配置，当前未运行' : flag(state.sourceActive);
+  return [`源端半同步 ${source}`, `副本半同步 ${flag(state.replicaActive)}`,
+    Number.isFinite(state.acknowledgers) && `确认副本 ${state.acknowledgers}`,
+    Number.isFinite(state.fallbacks) && `源端退出次数 ${state.fallbacks}`].filter(Boolean).join(' · ');
 }
 
 function organizeAssetLayers(detail, asset, preferredLayer, restoreFocus = false) {
@@ -6080,7 +6097,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
     cell('small', `事件 ID ${event.id}`));
   if (['availability', 'replication'].includes(event.eventGroup) || /_ha_/.test(event.eventGroup || '')) {
     const asset = allAssets.find(item => item.id === event.assetId);
-    if (!asset || !['greatsql', 'oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'gbase', 'redis', 'etcd'].includes(asset.runtime)) summary.append(haHistoryLink(event.assetId, event));
+    if (!asset || !['oracle', 'oceanbase', 'tidb', 'mongodb', 'clickhouse', 'doris', 'gbase', 'redis', 'etcd'].includes(asset.runtime)) summary.append(haHistoryLink(event.assetId, event));
   }
   const memberCount = new Set(impact?.members?.map(member => member.assetId)).size;
   const services = analysis.traceCoverage?.serviceImpact?.filter(service => service.errorTraces > 0).length || 0;
@@ -6854,7 +6871,7 @@ async function showEvent(id, updateHash = true, monitoringReturn = '') {
       const reading = Number.isFinite(cloudOffset) ? ` · 与数据库采样相差 ${cloudOffset} 秒` : '';
       row.append(cell('p', `CloudWatch ${rdsCloudStatus(evidence.payload.cloudStatus)}${reading}`, 'hint'));
     }
-    if ((recoverySample || ['collection_error', 'alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'sqlserver_lock_wait', 'oracle_lock_wait', 'oracle_tablespace_capacity', 'oceanbase_request_latency', 'tidb_transaction_wait', 'mongodb_primary_election', 'mongodb_replica_lag', 'clickhouse_replica_backlog', 'clickhouse_disk_capacity', 'rds_cloudwatch_gap', 'postgres_ha_read_entry', 'mysql_ha_entry', 'mariadb_ha_entry', 'mariadb_ha_replication', 'sqlserver_ha_entry', 'sqlserver_ha_replication', 'greatsql_ha_group'].includes(evidence.kind)) &&
+    if ((recoverySample || ['collection_error', 'alert_firing', 'alert_suppressed', 'opengauss_lock_wait', 'sqlserver_lock_wait', 'oracle_lock_wait', 'oracle_tablespace_capacity', 'oceanbase_request_latency', 'tidb_transaction_wait', 'mongodb_primary_election', 'mongodb_replica_lag', 'clickhouse_replica_backlog', 'clickhouse_disk_capacity', 'rds_cloudwatch_gap', 'postgres_ha_read_entry', 'mysql_ha_entry', 'mysql_ha_replication', 'mariadb_ha_entry', 'mariadb_ha_replication', 'sqlserver_ha_entry', 'sqlserver_ha_replication', 'greatsql_ha_entry', 'greatsql_ha_group'].includes(evidence.kind)) &&
         sampleUUID.test(evidence.payload.sampleId || '')) {
       const label = recoverySample ? '查看恢复采样' : '查看触发采样';
       const link = cell('a', label, 'monitor-link');

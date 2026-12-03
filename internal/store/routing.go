@@ -34,7 +34,8 @@ type RoutingInput struct {
 }
 
 var nativeEntryKinds = map[string]string{
-	assets.RuntimeMySQL: "mysql_entry", assets.RuntimeMariaDB: "mariadb_entry", assets.RuntimeSQLServer: "sqlserver_listener",
+	assets.RuntimeMySQL: "mysql_entry", assets.RuntimeMariaDB: "mariadb_entry",
+	assets.RuntimeGreatSQL: "greatsql_entry", assets.RuntimeSQLServer: "sqlserver_listener",
 }
 
 func migrateRouting(ctx context.Context, tx pgx.Tx) error {

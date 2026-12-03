@@ -37,6 +37,7 @@ var rcaRuleTitles = map[string]string{
 	postgresReadEntryGroup:       "PostgreSQL 备库入口探测异常",
 	"mysql_ha_entry":             "MySQL 写入口探测异常",
 	"mariadb_ha_entry":           "MariaDB 写入口探测异常",
+	"greatsql_ha_entry":         "GreatSQL MGR 写入口探测异常",
 	"sqlserver_ha_entry":         "SQL Server 可用性组监听器探测异常",
 	sqlServerReplicaGroup:       "SQL Server 可用性组复制异常",
 	"pvc_pressure":               "Kubernetes PVC 空间压力",

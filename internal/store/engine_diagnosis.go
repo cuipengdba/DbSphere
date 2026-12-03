@@ -50,11 +50,11 @@ const engineDiagnosisSQL = `WITH recent AS MATERIALIZED (
 	WHERE e.asset_id=$1 AND e.started_at<$3 AND (e.ended_at IS NULL OR e.ended_at>=$2)
 	AND ev.observed_at>=$2 AND ev.observed_at<$3
 	AND e.event_group IN ('availability','telemetry',
-		'mysql_ha_entry','mariadb_ha_entry','sqlserver_ha_entry','sqlserver_ha_replication',
+		'mysql_ha_entry','mariadb_ha_entry','greatsql_ha_entry','sqlserver_ha_entry','sqlserver_ha_replication',
 		'mysql_lock_wait','mysql_ha_replication','mariadb_ha_replication','greatsql_ha_group','sqlserver_lock_wait','redis_eviction','redis_slots_unhealthy','redis_sentinel_failover',
 		'etcd_health_degraded','etcd_disk_latency','etcd_leader_change','oracle_lock_wait','oracle_tablespace_capacity','oceanbase_request_latency','tidb_transaction_wait','mongodb_primary_election','mongodb_replica_lag','clickhouse_replica_backlog','clickhouse_disk_capacity')
 	AND ev.kind IN ('collection_error','collection_recovered','alert_firing','alert_unsuppressed','alert_recovered',
-		'mysql_ha_entry','mariadb_ha_entry','sqlserver_ha_entry','sqlserver_ha_replication',
+		'mysql_ha_entry','mariadb_ha_entry','greatsql_ha_entry','sqlserver_ha_entry','sqlserver_ha_replication',
 		'mysql_lock_wait','mysql_ha_replication','mariadb_ha_replication','greatsql_ha_group','sqlserver_lock_wait','redis_eviction','redis_slots_unhealthy','redis_sentinel_failover',
 		'etcd_health_degraded','etcd_disk_latency','etcd_leader_change','oracle_lock_wait','oracle_tablespace_capacity','oceanbase_request_latency','tidb_transaction_wait','mongodb_primary_election','mongodb_replica_lag','clickhouse_replica_backlog','clickhouse_disk_capacity')
 	AND ev.payload_json->>'sampleId' IN (SELECT id::text FROM recent)

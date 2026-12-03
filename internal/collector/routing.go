@@ -27,6 +27,8 @@ type RouteProbe struct {
 	ServerUUID string    `json:"serverUuid,omitempty"`
 	ServerID   uint32    `json:"serverId,omitempty"`
 	GroupID    string    `json:"groupId,omitempty"`
+	GroupState string    `json:"groupState,omitempty"`
+	GroupRole  string    `json:"groupRole,omitempty"`
 	StartedAt  time.Time `json:"-"`
 	ObservedAt time.Time `json:"observedAt"`
 	DurationMS int64     `json:"durationMs"`
@@ -55,16 +57,27 @@ func ProbeMySQLRoute(ctx context.Context, target Target, password string) (probe
 	}
 	db := sql.OpenDB(connector)
 	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		var rejected *mysql.MySQLError
+		if errors.As(err, &rejected) {
+			probe.Status, probe.SQLState = "mysql_rejected", string(rejected.SQLState[:])
+		} else {
+			probe.Status, _ = routeProbeError(err)
+		}
+		return
+	}
+	defer conn.Close()
 	var version, comment, host, uuid string
 	var port int
 	var globalReadOnly, sessionReadOnly bool
 	if target.Runtime == assets.RuntimeMariaDB {
 		probe.Source = "MariaDB read-only session through configured entry"
-		err = db.QueryRowContext(ctx, `SELECT @@version,@@version_comment,@@hostname,@@port,@@global.server_id,
+		err = conn.QueryRowContext(ctx, `SELECT @@version,@@version_comment,@@hostname,@@port,@@global.server_id,
 			@@global.read_only,@@session.tx_read_only`).
 			Scan(&version, &comment, &host, &port, &probe.ServerID, &globalReadOnly, &sessionReadOnly)
 	} else {
-		err = db.QueryRowContext(ctx, `SELECT @@version,@@version_comment,@@hostname,@@port,@@server_uuid,
+		err = conn.QueryRowContext(ctx, `SELECT @@version,@@version_comment,@@hostname,@@port,@@server_uuid,
 			(@@global.read_only OR @@global.super_read_only),@@session.transaction_read_only`).
 			Scan(&version, &comment, &host, &port, &uuid, &globalReadOnly, &sessionReadOnly)
 	}
@@ -87,6 +100,15 @@ func ProbeMySQLRoute(ctx context.Context, target Target, password string) (probe
 	}
 	if host != "" && port > 0 {
 		probe.Backend = net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	if target.Runtime == assets.RuntimeGreatSQL {
+		var group, state, role string
+		err := conn.QueryRowContext(ctx, `SELECT @@global.group_replication_group_name, MEMBER_STATE, MEMBER_ROLE
+			FROM performance_schema.replication_group_members WHERE MEMBER_ID=@@global.server_uuid LIMIT 1`).
+			Scan(&group, &state, &role)
+		if err == nil {
+			probe.GroupID, probe.GroupState, probe.GroupRole = group, state, role
+		}
 	}
 	return
 }

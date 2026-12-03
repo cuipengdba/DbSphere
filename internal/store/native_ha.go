@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cuipengdba/dbsphere/internal/assets"
 	"github.com/cuipengdba/dbsphere/internal/collector"
 	"github.com/cuipengdba/dbsphere/pkg/collectoradapter"
 	"github.com/jackc/pgx/v5"
@@ -84,7 +85,7 @@ func nativeHAEvent(kind string) (engine, action string) {
 	if kind == sqlServerReplicaGroup {
 		return "sqlserver", "replication"
 	}
-	if action == "entry" && (engine == "mysql" || engine == "mariadb" || engine == "sqlserver") {
+	if action == "entry" && (assets.IsMySQLFamily(engine) || engine == "sqlserver") {
 		return engine, action
 	}
 	if (engine == "kingbase" || engine == "dm8") && (action == "role" || action == "replication" || action == "archive") {

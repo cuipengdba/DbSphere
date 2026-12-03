@@ -269,7 +269,7 @@ func analyzeCandidates(event *eventRecord, samples map[string]sampleObservation,
 					break
 				}
 				if engine == "mysql" {
-					title = "MySQL 接收线程、应用线程或复制工作线程报告异常"
+					title = "MySQL 复制线程异常或收到的 GTID 持续待应用"
 				}
 				addCandidate(item.Kind, title, "high", supports,
 					[]string{"对照发送、落盘和回放位置，再核对同窗主机磁盘 I/O 和存储事件"},

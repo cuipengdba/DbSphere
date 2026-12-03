@@ -764,7 +764,7 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 		}
 	}
 	if isMySQL {
-		if runtime == assets.RuntimeMySQL || runtime == assets.RuntimeMariaDB {
+		if nativeEntryKinds[runtime] != "" {
 			if err := recordNativeEntryEvent(ctx, tx, id, sampleID, runtime, label, label+" read-only session through configured entry", metrics, now); err != nil {
 				return CheckResult{}, fmt.Errorf("record %s writer entry event: %w", label, err)
 			}
@@ -776,7 +776,7 @@ func (s *Postgres) recordObservation(ctx context.Context, id string, metrics map
 			var eventErr error
 			switch runtime {
 			case assets.RuntimeMySQL:
-				eventErr = recordMySQLReplicationEvent(ctx, tx, id, sampleID, metrics, now)
+				eventErr = recordMySQLReplicationEvent(ctx, tx, id, sampleID, metrics, previousJSON, previousAt, now)
 			case assets.RuntimeMariaDB:
 				eventErr = recordMariaDBReplicationEvent(ctx, tx, id, sampleID, metrics, now)
 			case assets.RuntimeGreatSQL:

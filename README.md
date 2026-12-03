@@ -2,13 +2,13 @@
 
 **全域数据库智能运维管理平台**
 
-[![当前正式版 v5.2.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
+[![当前正式版 v5.3.0](https://img.shields.io/github/v/release/cuipengdba/DbSphere?label=%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC&color=238636&style=flat-square)](https://github.com/cuipengdba/DbSphere/releases/latest) [![Apache License 2.0](https://img.shields.io/badge/License-Apache--2.0-4C778A?style=flat-square)](LICENSE)
 
 DbSphere 面向同时管理多种数据库的 DBA、SRE 和平台运维团队，提供可在客户环境内自托管的资产管理、监控告警和故障调查工作台。数据库、缓存、Linux 主机与 Kubernetes 的观测数据可以在同一事件中核对。从监控曲线进入告警事件，沿同一个事件 ID 查看根因候选、原始采样或日志、处置记录及恢复证据。
 
-**[下载正式版](https://github.com/cuipengdba/DbSphere/releases/latest)** · **[Gitee 镜像与发行版](https://gitee.com/dbaer/dbsphere/releases)** · **[快速开始](docs/QUICK_START.md)** · [支持矩阵](#支持矩阵) · [界面预览](#界面预览) · [企业自托管](#企业自托管与-ai) · [v5.2.0 版本说明](docs/RELEASE_NOTES_V5.2.0.md)
+**[下载正式版](https://github.com/cuipengdba/DbSphere/releases/latest)** · **[Gitee 镜像与发行版](https://gitee.com/dbaer/dbsphere/releases)** · **[快速开始](docs/QUICK_START.md)** · [支持矩阵](#支持矩阵) · [界面预览](#界面预览) · [企业自托管](#企业自托管与-ai) · [v5.3.0 版本说明](docs/RELEASE_NOTES_V5.3.0.md)
 
-v5.2.0 增强 PostgreSQL 高可用观测。在同一时间线核对读写入口的实际后端、同步副本、复制进度和 PgBouncer 等待，从备库入口异常打开原始采样并返回事件。 [主备与服务入口](docs/HA_ENTRY.md#postgresql-读写入口)
+v5.3.0 增强 MySQL 家族高可用观测。时间线展示 GTID、半同步状态和 GreatSQL MGR 写入口，复制断点和追平通过原始采样关联到同一事件。 [接入与权限](docs/MYSQL_FAMILY.md)
 
 v5.0.0 增加组织级服务目录。可将数据库、缓存与 Kubernetes 资产关联到应用服务和负责人，按月核对可用性、采样覆盖、确认与恢复时限、维护窗口和错误预算。已保存的报告保留当时的服务定义，并可从原始采样返回同一事件。 [服务报告手册](docs/SERVICE_OPERATIONS.md) · [v5 路线图](docs/ROADMAP_V5.0_V5.10.md)
 
@@ -36,7 +36,7 @@ DbSphere 使用 Go 后端与内嵌静态前端，部署端无需 Node.js。长�
 | Grafana 增强包 | 需要 Prometheus 指标和 Grafana 专题面板 | Docker Engine、Compose v2，内置 PostgreSQL 18、Prometheus 和 Grafana OSS |
 | 原生 systemd 包 | 使用系统服务管理与独立监控库 | Linux systemd、独立可写 PostgreSQL 18 |
 
-正式版提供 Linux amd64 和 arm64 安装包、静态 pgBackRest、SHA-256 清单和 Ed25519 签名。将介质复制到目标机后，核对可信发布公钥与安装包摘要，运行对应架构的安装器，再通过 `/readyz` 确认监控库就绪。 [下载 v5.2.0](https://github.com/cuipengdba/DbSphere/releases/tag/v5.2.0) · [部署与验签](docs/OFFLINE_DEPLOYMENT.md#执行前核对发布签名)
+正式版提供 Linux amd64 和 arm64 安装包、静态 pgBackRest、SHA-256 清单和 Ed25519 签名。将介质复制到目标机后，核对可信发布公钥与安装包摘要，运行对应架构的安装器，再通过 `/readyz` 确认监控库就绪。 [下载 v5.3.0](https://github.com/cuipengdba/DbSphere/releases/tag/v5.3.0) · [部署与验签](docs/OFFLINE_DEPLOYMENT.md#执行前核对发布签名)
 
 ## 企业自托管与 AI
 
@@ -81,6 +81,7 @@ v4.20.0 在真实 PostgreSQL 18.7 故障中验证了本地 Qwen2.5-1.5B-Instruct
 | MariaDB | 11.4 LTS · v4.10.0 新增 | 连接、InnoDB、SQL 指纹及两节点异步复制。实测 11.4.14。 |
 | [MariaDB 写入口](docs/HA_ENTRY.md#mariadb-114) | MariaDB 11.4 LTS · v4.18.0 新增 | 只读入口探测、实际 `server_id`、可写状态和复制追平。 |
 | GreatSQL | 8.0 社区版 · v4.10.0 新增 | 连接、InnoDB、SQL 指纹、MGR 成员状态和角色。实测 8.0.32-27。 |
+| [GreatSQL MGR 写入口](docs/MYSQL_FAMILY.md#高可用时间线) | 8.0 社区版 · v5.3.0 新增 | 独立只读连接核对实际组标识、在线状态、角色和写入口。 |
 | SQL Server | 2022 自托管单实例 · v4.11.0 新增 | TLS、会话等待与阻塞、事务日志空间和文件 I/O。实测 Developer CU28 `16.0.4325.4`。 |
 | [SQL Server Always On](docs/HA_ENTRY.md#sql-server-2022) | SQL Server 2022 · v4.18.0 新增 | 监听器实际后端、可用性组身份、主备角色、同步及重做队列。 |
 | [Oracle Database](docs/ORACLE.md) | 19c 自托管 Linux 单实例 · v4.12.0 新增 | TCPS、PDB 身份、事务锁阻塞、永久表空间及文件 I/O。实测 Oracle Autonomous Database Free 的 19c `19.33.0.1.0`。 |

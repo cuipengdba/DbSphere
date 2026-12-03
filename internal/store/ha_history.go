@@ -37,6 +37,10 @@ type haPoint struct {
 	SyncPeers   *int            `json:"syncPeers,omitempty"`
 	PoolStatus  string          `json:"poolStatus,omitempty"`
 	PoolWaiting *float64        `json:"poolWaiting,omitempty"`
+	GTIDMode    string          `json:"gtidMode,omitempty"`
+	SemiSync    map[string]any  `json:"semiSync,omitempty"`
+	GroupID     string          `json:"groupId,omitempty"`
+	GroupRole   string          `json:"groupRole,omitempty"`
 	Position    string          `json:"position"`
 	Timeline    string          `json:"timeline"`
 	ReplayGap   *float64        `json:"replayGap"`
@@ -69,7 +73,9 @@ func haHistoryPoint(runtime string, sample sampleObservation) haPoint {
 			point.PoolWaiting = &signal.Value
 		}
 	}
-	if sample.Status != "ok" && object(m["collector"])["pgStatus"] != "ok" {
+	collectorState := object(m["collector"])
+	if sample.Status != "ok" && collectorState["pgStatus"] != "ok" &&
+		(!assets.IsMySQLFamily(runtime) || collectorState[runtime+"Status"] != "ok") {
 		return point
 	}
 	point.Role = stringValue(m["role"])
@@ -152,9 +158,10 @@ func haHistoryPoint(runtime string, sample sampleObservation) haPoint {
 				point.Conflict = point.ControlRole != "" && point.ControlRole != point.Role
 			}
 		}
-	case runtime == assets.RuntimeMySQL || runtime == assets.RuntimeMariaDB:
+	case assets.IsMySQLFamily(runtime):
 		details := object(m["mysql"])
 		point.Node = stringValue(details["serverUuid"])
+		point.GTIDMode, point.SemiSync = stringValue(details["gtidMode"]), object(details["semiSync"])
 		if serverID, ok := numeric(details["serverId"]); runtime == assets.RuntimeMariaDB && ok && serverID > 0 {
 			point.Node = strconv.FormatUint(uint64(serverID), 10)
 		}
@@ -198,6 +205,26 @@ func haHistoryPoint(runtime string, sample sampleObservation) haPoint {
 			}
 			if allHealthy {
 				point.setGap(maxLag)
+			}
+		}
+		if runtime == assets.RuntimeGreatSQL {
+			point.Controller, point.GroupID = "MGR", stringValue(details["groupId"])
+			members := list(details["groupMembers"])
+			primary, primaries := "", 0
+			for _, raw := range members {
+				member := object(raw)
+				if member["state"] != "ONLINE" {
+					continue
+				}
+				if member["id"] == point.Node {
+					point.GroupRole = stringValue(member["role"])
+				}
+				if member["role"] == "PRIMARY" {
+					primary, primaries = stringValue(member["id"]), primaries+1
+				}
+			}
+			if primaries == 1 && details["groupTruncated"] != true {
+				point.Control = primary
 			}
 		}
 	case runtime == assets.RuntimeSQLServer:
@@ -302,6 +329,19 @@ func haChanges(previous, current haPoint) []string {
 		(*current.PoolWaiting > 0) != (*previous.PoolWaiting > 0)) {
 		changes = append(changes, "pooler")
 	}
+	if current.Node != "" && current.Node == previous.Node {
+		for _, key := range []string{"sourceActive", "replicaActive"} {
+			before, beforeKnown := previous.SemiSync[key].(bool)
+			after, afterKnown := current.SemiSync[key].(bool)
+			if beforeKnown && afterKnown && before != after {
+				changes = append(changes, "semisync")
+				break
+			}
+		}
+		if current.GroupRole != "" && previous.GroupRole != "" && current.GroupRole != previous.GroupRole {
+			changes = append(changes, "group_role")
+		}
+	}
 	return changes
 }
 
@@ -319,7 +359,7 @@ func (s *Postgres) haHistory(ctx context.Context, assetID string, params url.Val
 	), recent AS MATERIALIZED (
 		SELECT s.id,s.collected_at,s.status,s.metrics_json,a.runtime FROM samples s JOIN assets a ON a.id=s.asset_id
 		WHERE s.asset_id=$1 AND s.collected_at>=$2 AND s.collected_at<$3
-		AND a.runtime IN ('linux','k8s','managed','mysql','mariadb','sqlserver','dm8','kingbase')
+		AND a.runtime IN ('linux','k8s','managed','mysql','mariadb','greatsql','sqlserver','dm8','kingbase')
 		AND ($4='' OR a.organization_id::text=$4) AND ($5='' OR EXISTS(SELECT 1 FROM focus))
 		ORDER BY s.collected_at DESC,s.id DESC LIMIT 101
 	), evidence_refs AS MATERIALIZED (
@@ -330,7 +370,7 @@ func (s *Postgres) haHistory(ctx context.Context, assetID string, params url.Val
 		WHERE e.asset_id=$1 AND (e.ended_at IS NULL OR e.ended_at>=$2) AND e.started_at<$3
 		AND ev.observed_at>=$2 AND ev.observed_at<$3 AND ($5='' OR e.id=NULLIF($5,'')::uuid)
 		AND e.event_group IN ('availability','telemetry','replication','postgres_ha_read_entry','mysql_ha_entry','mysql_ha_replication',
-			'mariadb_ha_entry','mariadb_ha_replication','sqlserver_ha_entry','sqlserver_ha_replication',
+			'mariadb_ha_entry','mariadb_ha_replication','greatsql_ha_entry','greatsql_ha_group','sqlserver_ha_entry','sqlserver_ha_replication',
 			'dm8_ha_role','dm8_ha_replication','dm8_ha_archive','kingbase_ha_role','kingbase_ha_replication','kingbase_ha_archive')
 		AND (ev.kind IN ('routing_observed','alert_firing','alert_recovered','collection_error','collection_recovered','recovery_verified')
 			OR ev.kind LIKE '%\_ha\_%' ESCAPE '\')

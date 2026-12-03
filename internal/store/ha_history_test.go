@@ -11,6 +11,7 @@ import (
 
 	"github.com/cuipengdba/dbsphere/internal/assets"
 	"github.com/cuipengdba/dbsphere/internal/collector"
+	"github.com/cuipengdba/dbsphere/pkg/collectoradapter"
 )
 
 func TestHAHistorySeparatesRouteControlAndReplay(t *testing.T) {
@@ -224,5 +225,73 @@ func TestHAHistoryExactMySQLRouteEvidence(t *testing.T) {
 	value, err = store.haHistory(ctx, asset.ID, params)
 	if err != nil || len(value.(map[string]any)["samples"].([]haPoint)) != 0 {
 		t.Fatalf("unknown incident scope: %v %v", value, err)
+	}
+}
+
+func TestHAHistoryMySQLGTIDRequiresOriginalSourceForRecoveryPG18(t *testing.T) {
+	dsn := os.Getenv("DBSPHERE_TEST_PG18_URL")
+	if dsn == "" {
+		t.Skip("PostgreSQL 18 monitoring store is required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	created, err := store.CreateAsset(ctx, assets.Input{Name: "MySQL GTID catch-up", Host: "127.0.0.1", Port: 3306,
+		Database: "test", Username: "monitor", SSLMode: "disable", Runtime: assets.RuntimeMySQL}, []byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asset struct{ ID string }
+	if err := json.Unmarshal(created, &asset); err != nil || asset.ID == "" {
+		t.Fatalf("decode asset: %v", err)
+	}
+	defer store.DeleteAsset(ctx, asset.ID)
+	at := time.Now().UTC().Add(-6*time.Minute)
+	pending, applied := false, true
+	report := collectoradapter.Report{Engine: assets.RuntimeMySQL, Signals: []collectoradapter.Signal{
+		{Key: "replication", Status: "ok", Source: "Performance Schema"},
+		{Key: "replicaWorkers", Status: "ok", Source: "Performance Schema"},
+	}}
+	record := func(offset time.Duration, source string, progress *bool) string {
+		t.Helper()
+		data := collector.MySQLMetrics{ServerUUID: "receiver", GTIDMode: "ON", Replication: []collector.MySQLReplicationChannel{
+			{Name: "incoming", SourceUUID: source, Receiver: "ON", Applier: "ON", ReceivedApplied: progress},
+		}}
+		result, err := store.recordCheckAt(ctx, asset.ID, map[string]any{"mysql": data, "adapter": report}, "", "", at.Add(offset))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.SampleID
+	}
+	baseline := record(time.Second, "source", &pending)
+	fault := record(40*time.Second, "source", &pending)
+	other := record(80*time.Second, "replacement", &applied)
+	missing := record(120*time.Second, "source", nil)
+	recovered := record(160*time.Second, "source", &applied)
+	params := url.Values{"from": {at.Format(time.RFC3339Nano)}, "to": {at.Add(5*time.Minute).Format(time.RFC3339Nano)}}
+	reading, err := store.haHistory(ctx, asset.ID, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	points := reading.(map[string]any)["samples"].([]haPoint)
+	if len(points) != 5 || points[0].ID != recovered || points[1].ID != missing || points[2].ID != other ||
+		points[3].ID != fault || points[4].ID != baseline || points[0].ReplayState != "caught_up" ||
+		points[3].ReplayState != "lagging" || string(points[1].Events) != "[]" || string(points[2].Events) != "[]" {
+		t.Fatalf("GTID observations: %+v", points)
+	}
+	var opened, closed []struct{ ID, Phase, Status string }
+	if err := json.Unmarshal(points[3].Events, &opened); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(points[0].Events, &closed); err != nil {
+		t.Fatal(err)
+	}
+	if len(opened) != 1 || len(closed) != 1 || opened[0].ID != closed[0].ID ||
+		closed[0].Phase != "recovery" || closed[0].Status != "resolved" {
+		t.Fatalf("same-channel GTID recovery: opened=%+v closed=%+v", opened, closed)
 	}
 }

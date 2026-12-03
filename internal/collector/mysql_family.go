@@ -94,6 +94,7 @@ func collectGreatSQLGroup(ctx context.Context, conn *sql.Conn, enabled bool, det
 		signal.Status, signal.Reason = "partial", "Member list is capped at 20"
 	}
 	details.GroupMembers = members
+	_ = conn.QueryRowContext(ctx, `SELECT @@global.group_replication_group_name`).Scan(&details.GroupID)
 	for _, member := range members {
 		if member.ID == details.ServerUUID && member.State == "ONLINE" {
 			switch member.Role {

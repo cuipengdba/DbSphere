@@ -76,6 +76,7 @@ func collectMariaDBSnapshot(ctx context.Context, conn *sql.Conn, target Target, 
 		report.Role = "replica"
 	}
 	report.Signals = []collectoradapter.Signal{status, buffer, lock, sqlSignal, replication}
+	details.SemiSync = collectMySQLSemiSync(ctx, conn)
 	return mysqlFamilySnapshot(details, report), nil
 }
 
@@ -131,6 +132,7 @@ func readMariaDBReplication(ctx context.Context, conn *sql.Conn) ([]MySQLReplica
 		}
 		ioError, _ := strconv.Atoi(read("last_io_errno"))
 		channels = append(channels, MySQLReplicationChannel{Name: read("connection_name"), SourceID: read("master_server_id"),
+			GTIDMode: read("using_gtid"),
 			Receiver: mariaDBThreadState(read("slave_io_running")), Applier: mariaDBThreadState(read("slave_sql_running")), LastIOError: ioError,
 			LagSeconds: mariaDBSeconds(read("seconds_behind_master")), ConfiguredDelay: mariaDBSeconds(read("sql_delay")),
 			RemainingDelay: mariaDBSeconds(read("sql_remaining_delay"))})

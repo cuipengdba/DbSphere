@@ -54,6 +54,7 @@ type MySQLReplicationChannel struct {
 	LagSeconds      *int64                   `json:"lagSeconds,omitempty"`
 	ConfiguredDelay *int64                   `json:"configuredDelaySeconds,omitempty"`
 	SourceID        string                   `json:"sourceId,omitempty"`
+	GTIDMode        string                   `json:"gtidMode,omitempty"`
 	ReceivedApplied *bool                    `json:"receivedApplied,omitempty"`
 	Workers         []MySQLReplicationWorker `json:"workers,omitempty"`
 }
@@ -91,6 +92,8 @@ type MySQLMetrics struct {
 	ServerUUID           string                    `json:"serverUuid"`
 	ServerID             uint32                    `json:"serverId,omitempty"`
 	ServerReadOnly       *bool                     `json:"serverReadOnly,omitempty"`
+	GTIDMode             string                    `json:"gtidMode,omitempty"`
+	SemiSync             *MySQLSemiSync            `json:"semiSync,omitempty"`
 	Connections          *int                      `json:"connections"`
 	Running              *int                      `json:"running"`
 	MaxConnections       int                       `json:"maxConnections"`
@@ -105,6 +108,7 @@ type MySQLMetrics struct {
 	Questions            *uint64                   `json:"questions,omitempty"`
 	GroupMembers         []GreatSQLGroupMember     `json:"groupMembers,omitempty"`
 	GroupTruncated       bool                      `json:"groupTruncated,omitempty"`
+	GroupID              string                    `json:"groupId,omitempty"`
 }
 
 type MySQLAdapter struct{}
@@ -164,8 +168,8 @@ func collectMySQLSnapshot(ctx context.Context, conn *sql.Conn, target Target, ve
 	details := MySQLMetrics{Version: version, Database: target.Database, LockWaits: []MySQLLockWait{}, TopSQL: []MySQLDigest{}, Replication: []MySQLReplicationChannel{}}
 	var performanceSchema, serverReadOnly, transactionReadOnly bool
 	err := conn.QueryRowContext(ctx, `SELECT @@performance_schema, (@@global.read_only OR @@global.super_read_only),
-		@@session.transaction_read_only, @@global.max_connections, @@global.server_uuid`).Scan(
-		&performanceSchema, &serverReadOnly, &transactionReadOnly, &details.MaxConnections, &details.ServerUUID)
+		@@session.transaction_read_only, @@global.max_connections, @@global.server_uuid, @@global.gtid_mode`).Scan(
+		&performanceSchema, &serverReadOnly, &transactionReadOnly, &details.MaxConnections, &details.ServerUUID, &details.GTIDMode)
 	if err != nil {
 		return collectoradapter.Snapshot{}, err
 	}
@@ -187,6 +191,7 @@ func collectMySQLSnapshot(ctx context.Context, conn *sql.Conn, target Target, ve
 	if report.Engine == assets.RuntimeGreatSQL {
 		report.Signals = append(report.Signals, collectGreatSQLGroup(ctx, conn, performanceSchema, &details, &report.Role))
 	}
+	details.SemiSync = collectMySQLSemiSync(ctx, conn)
 	return mysqlFamilySnapshot(details, report), nil
 }
 
