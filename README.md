@@ -10,6 +10,8 @@ DbSphere 面向同时管理多种数据库的 DBA、SRE 和平台运维团队，
 
 v5.3.0 增强 MySQL 家族高可用观测。时间线展示 GTID、半同步状态和 GreatSQL MGR 写入口，复制断点和追平通过原始采样关联到同一事件。 [接入与权限](docs/MYSQL_FAMILY.md)
 
+v5.3.0 运维修复已同步到主分支。只读监控账号继续使用 `pg_monitor` 和目标端可授予的最小权限。HighGo 4.5.9 对超级用户专属的逻辑复制来源视图显示为未支持，不再向数据库日志发起必然失败的查询。
+
 v5.0.0 增加组织级服务目录。可将数据库、缓存与 Kubernetes 资产关联到应用服务和负责人，按月核对可用性、采样覆盖、确认与恢复时限、维护窗口和错误预算。已保存的报告保留当时的服务定义，并可从原始采样返回同一事件。 [服务报告手册](docs/SERVICE_OPERATIONS.md) · [v5 路线图](docs/ROADMAP_V5.0_V5.10.md)
 
 [![DbSphere 资产监控大屏，可按引擎与实例查看采集覆盖和指标趋势](docs/images/wallboard.png)](docs/images/wallboard.png)
