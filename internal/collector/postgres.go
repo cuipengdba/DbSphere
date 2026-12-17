@@ -165,7 +165,7 @@ func (PostgreSQLAdapter) Collect(ctx context.Context, target Target, password st
 	}
 	diagCtx, stopDiagnostics := context.WithTimeout(ctx, 15*time.Second)
 	defer stopDiagnostics()
-	diagnostics := collectDiagnostics(diagCtx, conn, major, recovery)
+	diagnostics := collectDiagnostics(diagCtx, conn, major, recovery, super)
 	if major >= 16 {
 		var raw []byte
 		err := conn.QueryRow(diagCtx, `SELECT jsonb_build_object('timing',current_setting('track_io_timing')='on',

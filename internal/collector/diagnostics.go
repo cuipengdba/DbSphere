@@ -23,7 +23,7 @@ var legacyActivityColumns = strings.NewReplacer(
 
 // Every diagnostic is independent. A missing privilege or extension never hides
 // PostgreSQL health; the unavailable status is retained in the raw sample.
-func collectDiagnostics(ctx context.Context, conn *pgx.Conn, major int, inRecovery bool) map[string]any {
+func collectDiagnostics(ctx context.Context, conn *pgx.Conn, major int, inRecovery bool, superuser bool) map[string]any {
 	checkpoint := `SELECT to_jsonb(q) FROM (
 		SELECT checkpoints_timed AS timed, checkpoints_req AS requested,
 		checkpoint_write_time AS "writeMs",checkpoint_sync_time AS "syncMs",buffers_checkpoint AS "writtenBuffers",
@@ -135,7 +135,6 @@ func collectDiagnostics(ctx context.Context, conn *pgx.Conn, major int, inRecove
 			ORDER BY s.active ASC,s.restart_lsn ASC NULLS LAST,s.slot_name LIMIT 40) q`, retained, backlog)},
 		{"logicalPublications", logicalPublicationsSQL},
 		{"logicalSubscriptions", logicalSubscriptionsSQL},
-		{"logicalApplyProgress", logicalApplyProgressSQL},
 		{"settings", `SELECT coalesce(jsonb_agg(to_jsonb(q)),'[]'::jsonb) FROM (
 			SELECT name,setting AS value,unit,source FROM pg_settings
 			WHERE name IN ('archive_mode','autovacuum','log_min_duration_statement','max_connections','max_slot_wal_keep_size','wal_level')
@@ -143,6 +142,9 @@ func collectDiagnostics(ctx context.Context, conn *pgx.Conn, major int, inRecove
 		{"databaseInventory", databaseInventorySQL},
 		{"tableInventory", tableInventorySQL},
 		{"indexInventory", indexInventorySQL},
+	}
+	if superuser {
+		queries = append(queries, diagnosticQuery{"logicalApplyProgress", logicalApplyProgressSQL})
 	}
 	if !inRecovery {
 		queries = append(queries, diagnosticQuery{"logicalSlotPressure", logicalSlotPressureSQL})
@@ -154,6 +156,9 @@ func collectDiagnostics(ctx context.Context, conn *pgx.Conn, major int, inRecove
 		queries = append(queries, diagnosticQuery{"instanceIO", instanceIOSQL})
 	}
 	result := make(map[string]any, len(queries))
+	if !superuser {
+		result["logicalApplyProgress"] = map[string]any{"status": "not_supported", "reason": "replication origin status requires superuser privileges"}
+	}
 	if !inRecovery {
 		queries = append(queries, diagnosticQuery{"synchronousReplication", `SELECT jsonb_build_object(
 			'standbyNames',current_setting('synchronous_standby_names'))`})
